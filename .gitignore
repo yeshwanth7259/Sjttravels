@@ -6,6 +6,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 data/
+private_driver_documents/
 *.log
 .DS_Store
 test_*.js

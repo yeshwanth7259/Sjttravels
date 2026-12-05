@@ -6,6 +6,97 @@ const { promisify } = require('util');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const scrypt = promisify(crypto.scrypt);
+const formatIstDateTime = (date = new Date()) => new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: true
+}).format(date);
+const DEFAULT_CORPORATE_COMPANIES = [
+  {
+    id: 'comp-infosys',
+    name: 'Infosys Limited',
+    client_type: 'CORPORATE',
+    gstin: '29AAACI4798L1Z2',
+    phone: '9900046809',
+    address: 'Electronics City Phase 1, Bengaluru, Karnataka - 560100',
+    place_of_supply: '29-Karnataka',
+    default_vehicle_type: 'SEDAN',
+    default_vehicle_model: '2024 / ETIOS',
+    default_vehicle_reg: '',
+    default_item_name: 'Corporate Staff Shuttle & Shift Route',
+    default_hsn_sac: '9964',
+    default_rate_per_unit: 650,
+    default_gst_rate: 5
+  },
+  {
+    id: 'comp-janani',
+    name: 'JANANI TOURS AND TRAVELS PRIVETE LIMITED',
+    client_type: 'CORPORATE',
+    gstin: '29AAACJ9953G1Z5',
+    phone: '9900046809',
+    address: 'Ground floor L-171 Outer Ring Road Bengaluru, Karnataka - 560102',
+    place_of_supply: '29-Karnataka',
+    default_vehicle_type: 'SEDAN',
+    default_vehicle_model: '2024 / ETIOS',
+    default_vehicle_reg: 'KA 05 AB 1234',
+    default_item_name: 'SEDAN ROUTE',
+    default_hsn_sac: '9964',
+    default_rate_per_unit: 650,
+    default_gst_rate: 18
+  },
+  {
+    id: 'comp-kridl',
+    name: 'KRIDL BBMP BANGALORE',
+    client_type: 'CORPORATE',
+    gstin: '29BBMPK8921B1Z3',
+    phone: '9845012345',
+    address: 'BBMP Head Office, Corporation Circle, Bengaluru, Karnataka - 560002',
+    place_of_supply: '29-Karnataka',
+    default_vehicle_type: 'INNOVA / MOTORCAB',
+    default_vehicle_model: '2023 / INNOVA CRYSTA',
+    default_vehicle_reg: 'KA 04 MP 5678',
+    default_item_name: 'Vehicle Hire Charges',
+    default_hsn_sac: '9964',
+    default_rate_per_unit: 44667,
+    default_gst_rate: 5
+  },
+  {
+    id: 'comp-wipro',
+    name: 'Wipro Technologies',
+    client_type: 'CORPORATE',
+    gstin: '29AAACW0387R1Z4',
+    phone: '9900975920',
+    address: 'Sarjapur Road, Doddakannelli, Bengaluru, Karnataka - 560035',
+    place_of_supply: '29-Karnataka',
+    default_vehicle_type: 'SEDAN',
+    default_vehicle_model: '2024 / ETIOS',
+    default_vehicle_reg: '',
+    default_item_name: 'Employee Shift Transport',
+    default_hsn_sac: '9964',
+    default_rate_per_unit: 650,
+    default_gst_rate: 5
+  },
+  {
+    id: 'comp-amazon',
+    name: 'Amazon Development Centre India',
+    client_type: 'CORPORATE',
+    gstin: '29AAACA0011B1Z9',
+    phone: '9900975920',
+    address: 'World Trade Center, Brigade Gateway, Bengaluru, Karnataka - 560055',
+    place_of_supply: '29-Karnataka',
+    default_vehicle_type: 'SEDAN',
+    default_vehicle_model: '2024 / ETIOS',
+    default_vehicle_reg: '',
+    default_item_name: 'Night & Day Shift Shuttle',
+    default_hsn_sac: '9964',
+    default_rate_per_unit: 650,
+    default_gst_rate: 5
+  }
+];
 const isPasswordHash = value => typeof value === 'string' && value.startsWith('scrypt$');
 async function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -250,7 +341,7 @@ function parseDatabaseUrl(url) {
 
 function initPool(connString) {
   if (pool) {
-    try { pool.end(); } catch (e) {}
+    try { pool.end(); } catch (e) { }
     pool = null;
     isConnected = false;
   }
@@ -277,8 +368,8 @@ function initPool(connString) {
   pool = new Pool({
     connectionString: currentDatabaseUrl,
     ssl: isLocalhost ? false : { rejectUnauthorized: false },
-    max: 20,
-    idleTimeoutMillis: 30000,
+    max: 5,
+    idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 8000
   });
 
@@ -321,6 +412,7 @@ async function verifyAndMigrateSchema() {
 
       ALTER TABLE users ADD COLUMN IF NOT EXISTS is_online BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS service_area TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_status TEXT DEFAULT 'NOT_SUBMITTED';
 
       CREATE TABLE IF NOT EXISTS auth_sessions (
         session_id UUID PRIMARY KEY,
@@ -436,6 +528,13 @@ async function verifyAndMigrateSchema() {
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
       ALTER TABLE bookings ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS start_odometer NUMERIC;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS end_odometer NUMERIC;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS actual_km NUMERIC;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS start_otp TEXT;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS otp_attempts INTEGER DEFAULT 0;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS otp_verified BOOLEAN DEFAULT FALSE;
 
       CREATE TABLE IF NOT EXISTS booking_payments (
         id UUID PRIMARY KEY,
@@ -518,6 +617,25 @@ async function verifyAndMigrateSchema() {
         notes TEXT,
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS companies (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        client_type TEXT DEFAULT 'CORPORATE',
+        gstin TEXT DEFAULT '',
+        phone TEXT DEFAULT '',
+        address TEXT DEFAULT '',
+        place_of_supply TEXT DEFAULT '29-Karnataka',
+        default_vehicle_type TEXT DEFAULT 'SEDAN',
+        default_vehicle_model TEXT DEFAULT '',
+        default_vehicle_reg TEXT DEFAULT '',
+        default_item_name TEXT DEFAULT 'Passenger Transport Services',
+        default_hsn_sac TEXT DEFAULT '9964',
+        default_rate_per_unit NUMERIC DEFAULT 650,
+        default_gst_rate NUMERIC DEFAULT 18,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      ALTER TABLE company_transactions ADD COLUMN IF NOT EXISTS driver_id TEXT;
       ALTER TABLE company_transactions ALTER COLUMN id TYPE TEXT;
       ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_vehicle_id_fkey;
       ALTER TABLE bookings ALTER COLUMN assigned_driver_id TYPE TEXT;
@@ -525,6 +643,8 @@ async function verifyAndMigrateSchema() {
       ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_status_check;
       ALTER TABLE company_duties DROP CONSTRAINT IF EXISTS company_duties_status_check;
       ALTER TABLE bookings ADD COLUMN IF NOT EXISTS return_date TEXT;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS admin_message TEXT;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS admin_message_time TIMESTAMPTZ;
 
       -- Fast Lookup Indexes
       CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -533,11 +653,31 @@ async function verifyAndMigrateSchema() {
       CREATE INDEX IF NOT EXISTS idx_booking_payments_booking ON booking_payments(booking_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_company_duties_code ON company_duties(duty_code);
       CREATE INDEX IF NOT EXISTS idx_company_duties_driver ON company_duties(driver_id);
+      CREATE INDEX IF NOT EXISTS idx_company_duties_date ON company_duties(duty_date);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_company_duties_one_active_per_driver
         ON company_duties(driver_id) WHERE status = 'ON_DUTY' AND driver_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_transactions_type ON company_transactions(type);
       CREATE INDEX IF NOT EXISTS idx_transactions_date ON company_transactions(date);
     `);
+
+    // Seed default corporate clients only when companies table is empty
+    const compCountRes = await client.query('SELECT COUNT(*)::int AS cnt FROM companies').catch(() => ({ rows: [{ cnt: 1 }] }));
+    if ((compCountRes.rows[0]?.cnt || 0) === 0) {
+      for (const c of DEFAULT_CORPORATE_COMPANIES) {
+        await client.query(
+          `INSERT INTO companies (
+             id, name, client_type, gstin, phone, address, place_of_supply,
+             default_vehicle_type, default_vehicle_model, default_vehicle_reg,
+             default_item_name, default_hsn_sac, default_rate_per_unit, default_gst_rate
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (id) DO NOTHING`,
+          [
+            c.id, c.name, c.client_type, c.gstin, c.phone, c.address, c.place_of_supply,
+            c.default_vehicle_type, c.default_vehicle_model, c.default_vehicle_reg,
+            c.default_item_name, c.default_hsn_sac, c.default_rate_per_unit, c.default_gst_rate
+          ]
+        ).catch(() => {});
+      }
+    }
 
     // 2. Seed & Sync Official Fleet Vehicles (ensures all 8 vehicles with current rates & images)
     for (const v of OFFICIAL_VEHICLES) {
@@ -606,29 +746,11 @@ async function verifyAndMigrateSchema() {
           INSERT INTO users (id, email, password, name, phone, role, assigned_vehicle, duty_mode, status)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
           ON CONFLICT (email) DO NOTHING
-        `, [u.id || crypto.randomUUID(), u.email, storedPassword, u.name, u.phone, u.role || 'CUSTOMER', u.assigned_vehicle || null, u.duty_mode || 'OFF_DUTY', u.status || 'ACTIVE']).catch(() => {});
+        `, [u.id || crypto.randomUUID(), u.email, storedPassword, u.name, u.phone, u.role || 'CUSTOMER', u.assigned_vehicle || null, u.duty_mode || 'OFF_DUTY', u.status || 'ACTIVE']).catch(() => { });
       }
     }
 
-    if (process.env.NODE_ENV !== 'production') for (const b of localStore.bookings) {
-      await client.query(`
-        INSERT INTO bookings (
-          id, booking_code, customer_name, customer_phone, customer_email, trip_type,
-          pickup, destination, journey_date, journey_time, passengers, vehicle_id,
-          vehicle_name, vehicle_reg, quoted_amount, advance_paid, balance_amount,
-          payment_method, payment_status, status, assigned_driver_id, assigned_driver_name,
-          assigned_driver_phone, notes, created_at
-        ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25
-        ) ON CONFLICT (booking_code) DO NOTHING
-      `, [
-        b.id || crypto.randomUUID(), b.booking_code, b.customer_name, b.customer_phone, b.customer_email || null,
-        b.trip_type, b.pickup, b.destination, b.journey_date, b.journey_time, b.passengers, b.vehicle_id || null,
-        b.vehicle_name, b.vehicle_reg || null, b.quoted_amount, b.advance_paid || 0, b.balance_amount || 0,
-        b.payment_method, b.payment_status, b.status, b.assigned_driver_id || null, b.assigned_driver_name || null,
-        b.assigned_driver_phone || null, b.notes || null, b.created_at || new Date().toISOString()
-      ]).catch(() => {});
-    }
+    // Zero dummy bookings seeding - All bookings start clean and fresh from user reservations
 
     client.release();
     console.log('>>> [POSTGRES READY]: Required tables verified & live on PostgreSQL! <<<');
@@ -781,7 +903,7 @@ module.exports = {
       try {
         const res = await pool.query('SELECT * FROM vehicles ORDER BY seats ASC');
         if (res.rows && res.rows.length > 0) return res.rows;
-      } catch (e) {}
+      } catch (e) { }
     }
     return localStore.vehicles;
   },
@@ -791,7 +913,7 @@ module.exports = {
       try {
         const res = await pool.query('SELECT * FROM vehicles WHERE id = $1', [id]);
         if (res.rows.length > 0) return res.rows[0];
-      } catch (e) {}
+      } catch (e) { }
     }
     return localStore.vehicles.find(v => v.id === id);
   },
@@ -881,6 +1003,17 @@ module.exports = {
     return localStore.users.find(u => u.email.toLowerCase() === cleanEmail || u.phone === cleanEmail) || null;
   },
 
+  async getUserByPhone(phone) {
+    if (!phone) return null;
+    const cleanDigits = String(phone).replace(/\D/g, '').slice(-10);
+    if (!cleanDigits || cleanDigits.length < 10) return null;
+    if (isConnected && pool) {
+      const res = await pool.query("SELECT * FROM users WHERE REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g') LIKE '%' || $1 LIMIT 1", [cleanDigits]);
+      return res.rows[0] || null;
+    }
+    return localStore.users.find(u => String(u.phone || '').replace(/\D/g, '').slice(-10) === cleanDigits) || null;
+  },
+
   async getUserById(id) {
     if (!id) return null;
     if (isConnected && pool) {
@@ -888,6 +1021,66 @@ module.exports = {
       return res.rows[0] || null;
     }
     return localStore.users.find(u => String(u.id) === String(id)) || null;
+  },
+
+  async checkDuplicateKyc({ phone, license_number, vehicle_reg, aadhar_number, excludeDriverId }) {
+    const cleanDigits = String(phone || '').replace(/\D/g, '').slice(-10);
+    const cleanLic = String(license_number || '').trim().toLowerCase();
+    const cleanReg = String(vehicle_reg || '').replace(/\s+/g, '').toUpperCase();
+    const cleanAadhaar = String(aadhar_number || '').replace(/\D/g, '').slice(-12);
+    const excludeId = excludeDriverId ? String(excludeDriverId) : null;
+
+    if (isConnected && pool) {
+      // 1. Check Driving License uniqueness across different drivers
+      if (cleanLic && cleanLic !== 'ka-04-pending') {
+        const dlCheck = await pool.query(`
+          SELECT driver_name, driver_phone FROM driver_kyc 
+          WHERE LOWER(license_number) = $1 AND ($2::text IS NULL OR driver_id::text <> $2)
+          LIMIT 1
+        `, [cleanLic, excludeId]);
+        if (dlCheck.rows[0]) {
+          return { duplicate: true, field: 'Driving License', message: `Driving License (${cleanLic.toUpperCase()}) is already submitted by driver ${dlCheck.rows[0].driver_name}. A document cannot be submitted twice.` };
+        }
+      }
+
+      // 2. Check Vehicle Registration uniqueness
+      if (cleanReg && cleanReg !== 'KA05AB1234') {
+        const regCheck = await pool.query(`
+          SELECT driver_name, driver_phone FROM driver_kyc 
+          WHERE REPLACE(UPPER(vehicle_reg), ' ', '') = $1 AND ($2::text IS NULL OR driver_id::text <> $2)
+          LIMIT 1
+        `, [cleanReg, excludeId]);
+        if (regCheck.rows[0]) {
+          return { duplicate: true, field: 'Vehicle Registration', message: `Vehicle Registration (${cleanReg}) is already submitted by driver ${regCheck.rows[0].driver_name}.` };
+        }
+      }
+
+      // 3. Check Aadhaar uniqueness
+      if (cleanAadhaar && cleanAadhaar.length >= 12 && cleanAadhaar !== '000000000000') {
+        const aadharCheck = await pool.query(`
+          SELECT driver_name, driver_phone FROM driver_kyc 
+          WHERE REPLACE(aadhar_number, ' ', '') LIKE '%' || $1 AND ($2::text IS NULL OR driver_id::text <> $2)
+          LIMIT 1
+        `, [cleanAadhaar, excludeId]);
+        if (aadharCheck.rows[0]) {
+          return { duplicate: true, field: 'Aadhaar Number', message: `This Aadhaar number is already submitted by driver ${aadharCheck.rows[0].driver_name}.` };
+        }
+      }
+
+      // 4. Check Phone Number in KYC
+      if (cleanDigits && cleanDigits.length >= 10) {
+        const phoneCheck = await pool.query(`
+          SELECT driver_name, driver_phone FROM driver_kyc 
+          WHERE REGEXP_REPLACE(COALESCE(driver_phone, ''), '\\D', '', 'g') LIKE '%' || $1 AND ($2::text IS NULL OR driver_id::text <> $2)
+          LIMIT 1
+        `, [cleanDigits, excludeId]);
+        if (phoneCheck.rows[0]) {
+          return { duplicate: true, field: 'Mobile Phone', message: `This mobile number (${cleanDigits}) already has a submitted KYC dossier. Documents cannot be submitted multiple times.` };
+        }
+      }
+    }
+
+    return { duplicate: false };
   },
 
   async createUser(userData) {
@@ -900,18 +1093,19 @@ module.exports = {
       phone: userData.phone,
       role: userData.role || 'CUSTOMER',
       assigned_vehicle: userData.assigned_vehicle || null,
-      duty_mode: 'OFF_DUTY',
+      duty_mode: userData.duty_mode || 'OFF_DUTY',
       is_online: false,
       service_area: null,
       status: 'ACTIVE',
+      kyc_status: userData.kyc_status || (userData.role === 'DRIVER' ? 'NOT_SUBMITTED' : 'N/A'),
       created_at: new Date().toISOString()
     };
 
     if (isConnected && pool) {
       await pool.query(`
-        INSERT INTO users (id, email, password, name, phone, role, assigned_vehicle, duty_mode, is_online, service_area, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-      `, [newUser.id, newUser.email, newUser.password, newUser.name, newUser.phone, newUser.role, newUser.assigned_vehicle, newUser.duty_mode, newUser.is_online, newUser.service_area, newUser.status]);
+        INSERT INTO users (id, email, password, name, phone, role, assigned_vehicle, duty_mode, is_online, service_area, status, kyc_status)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `, [newUser.id, newUser.email, newUser.password, newUser.name, newUser.phone, newUser.role, newUser.assigned_vehicle, newUser.duty_mode, newUser.is_online, newUser.service_area, newUser.status, newUser.kyc_status]);
       return newUser;
     }
     localStore.users.push(newUser);
@@ -1050,21 +1244,26 @@ module.exports = {
     const allKyc = await this.getAllKycRequests();
 
     return driverUsers.map(u => {
-      const kyc = allKyc.find(k => String(k.driver_id) === String(u.id) || k.driver_email === u.email);
+      const uDigits = String(u.phone || '').replace(/\D/g, '').slice(-10);
+      const kyc = allKyc.find(k =>
+        String(k.driver_id) === String(u.id) ||
+        (u.email && k.driver_email && String(k.driver_email).toLowerCase() === String(u.email).toLowerCase()) ||
+        (uDigits.length >= 10 && String(k.driver_phone || '').replace(/\D/g, '').slice(-10) === uDigits)
+      );
       return {
         id: u.id,
         _id: u.id,
         name: u.name,
         phone: u.phone,
         email: u.email,
-        driverMode: u.duty_mode || 'OFF_DUTY',
+        driverMode: u.duty_mode || kyc?.vehicle_details?.duty_mode || 'OFF_DUTY',
         isOnline: Boolean(u.is_online),
         serviceArea: u.service_area || '',
         status: u.status || 'AVAILABLE',
-        assignedVehicleReg: u.assigned_vehicle || (kyc ? kyc.assigned_vehicle_reg : null) || 'Not Assigned',
+        assignedVehicleReg: u.assigned_vehicle || kyc?.assigned_vehicle_reg || kyc?.vehicle_reg || 'Not Assigned',
         rating: 4.9,
-        experienceYears: kyc ? kyc.experience_years : 3,
-        kycStatus: kyc ? kyc.kyc_status : 'PENDING',
+        experienceYears: kyc?.experience_years ? Number(kyc.experience_years) : 0,
+        kycStatus: kyc?.kyc_status || u.kyc_status || 'NOT_SUBMITTED',
         monthlySalarySettings: { baseSalary: 25000, perKmRate: 2.5, perDutyAllowance: 400, overtimeHourly: 150 }
       };
     });
@@ -1079,9 +1278,9 @@ module.exports = {
       driver_name: kycData.driver_name,
       driver_phone: kycData.driver_phone,
       driver_email: kycData.driver_email || `driver.${String(kycData.driver_phone || '').replace(/\D/g, '')}@sjttravels.com`,
-      license_number: kycData.license_number,
-      badge_number: kycData.badge_number || 'PSV-KA-PENDING',
-      aadhar_number: kycData.aadhar_number,
+      license_number: kycData.license_number || '',
+      badge_number: kycData.badge_number || '',
+      aadhar_number: kycData.aadhar_number || '',
       pan_number: kycData.pan_number || '',
       vehicle_preference: kycData.vehicle_preference || 'Sedans (Toyota Etios)',
       experience_years: parseInt(kycData.experience_years, 10) || 3,
@@ -1105,20 +1304,32 @@ module.exports = {
       rto_dl_status: kycData.rto_dl_status || 'NOT_VERIFIED',
       uidai_aadhar_status: kycData.uidai_aadhar_status || 'NOT_VERIFIED',
       police_clearance_status: kycData.police_clearance_status || 'NOT_VERIFIED',
-      kyc_status: 'PENDING',
+      kyc_status: kycData.preserveApprovedStatus ? 'APPROVED' : 'PENDING',
       rejection_reason: null,
-      assigned_vehicle_reg: null,
+      assigned_vehicle_reg: kycData.preserveApprovedStatus ? (kycData.vehicle_reg || null) : null,
       submitted_at: new Date().toISOString(),
-      verified_at: null
+      verified_at: kycData.preserveApprovedStatus ? new Date().toISOString() : null
     };
 
     if (isConnected && pool) {
       const jsonColumns = ['vehicle_details', 'documents', 'face_document'];
       const columns = ['driver_name', 'driver_phone', 'driver_email', 'license_number', 'badge_number', 'aadhar_number', 'pan_number', 'vehicle_preference', 'experience_years', 'address', 'vehicle_reg', 'vehicle_type', 'vehicle_details', 'documents', 'face_document', 'license_doc_url', 'license_back_doc_url', 'aadhar_doc_url', 'aadhar_back_doc_url', 'psv_badge_doc_url', 'police_verification_url', 'medical_fitness_doc_url', 'live_face_photo_url', 'face_match_score', 'face_verified', 'govt_verified', 'rto_dl_status', 'uidai_aadhar_status', 'police_clearance_status', 'kyc_status', 'rejection_reason', 'assigned_vehicle_reg', 'reviewed_by', 'submitted_at', 'verified_at'];
       const values = columns.map(column => jsonColumns.includes(column) ? JSON.stringify(newKyc[column]) : newKyc[column]);
-      const existing = await pool.query('SELECT id FROM driver_kyc WHERE driver_id::text = $1 OR driver_email = $2 ORDER BY submitted_at DESC LIMIT 1', [String(newKyc.driver_id), newKyc.driver_email]);
+      const phoneDigits = String(newKyc.driver_phone || '').replace(/\D/g, '').slice(-10);
+      const existing = await pool.query(
+        `SELECT id, assigned_vehicle_reg, kyc_status FROM driver_kyc
+         WHERE driver_id::text = $1 OR LOWER(driver_email) = LOWER($2)
+            OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(driver_phone, ''), '\\D', '', 'g') LIKE '%' || $3)
+         ORDER BY submitted_at DESC LIMIT 1`,
+        [String(newKyc.driver_id), newKyc.driver_email, phoneDigits]
+      );
       if (existing.rows[0]) {
         newKyc.id = existing.rows[0].id;
+        if (kycData.preserveApprovedStatus && existing.rows[0].assigned_vehicle_reg) {
+          newKyc.assigned_vehicle_reg = existing.rows[0].assigned_vehicle_reg;
+          const idx = columns.indexOf('assigned_vehicle_reg');
+          if (idx >= 0) values[idx] = existing.rows[0].assigned_vehicle_reg;
+        }
         const assignments = columns.map((column, index) => `${column} = $${index + 1}${jsonColumns.includes(column) ? '::jsonb' : ''}`).join(', ');
         const result = await pool.query(`UPDATE driver_kyc SET ${assignments} WHERE id::text = $${columns.length + 1} RETURNING *`, [...values, String(newKyc.id)]);
         return result.rows[0] || newKyc;
@@ -1137,20 +1348,106 @@ module.exports = {
     return newKyc;
   },
 
-  async getKycByDriverId(driverId) {
+  async getKycByDriverId(driverId, extra = {}) {
+    if (!driverId && !extra?.email && !extra?.phone) return null;
+    const cleanId = String(driverId || '').trim();
+    const cleanEmail = String(extra?.email || '').trim().toLowerCase();
+    const phoneDigits = String(extra?.phone || (/\d{10}$/.test(cleanId) ? cleanId : '')).replace(/\D/g, '').slice(-10);
     if (isConnected && pool) {
-      const res = await pool.query('SELECT * FROM driver_kyc WHERE driver_id::text = $1 ORDER BY submitted_at DESC LIMIT 1', [String(driverId)]);
-      return res.rows[0] || null;
+      const res = await pool.query(
+        `SELECT * FROM driver_kyc
+         WHERE ($1 <> '' AND (driver_id::text = $1 OR id::text = $1 OR LOWER(driver_email) = LOWER($1) OR LOWER(driver_name) = LOWER($1)))
+            OR ($2 <> '' AND LOWER(driver_email) = $2)
+            OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(driver_phone, ''), '\\D', '', 'g') LIKE '%' || $3)
+         ORDER BY submitted_at DESC LIMIT 1`,
+        [cleanId, cleanEmail, phoneDigits]
+      );
+      if (res.rows && res.rows[0]) return res.rows[0];
     }
-    return localStore.driver_kyc.find(k => String(k.driver_id) === String(driverId)) || null;
+    return localStore.driver_kyc.find(k => {
+      const kPhone = String(k.driver_phone || '').replace(/\D/g, '').slice(-10);
+      return (
+        (cleanId && (String(k.driver_id) === cleanId || String(k.id) === cleanId || String(k.driver_email || '').toLowerCase() === cleanId.toLowerCase() || String(k.driver_name || '').toLowerCase() === cleanId.toLowerCase())) ||
+        (cleanEmail && String(k.driver_email || '').toLowerCase() === cleanEmail) ||
+        (phoneDigits && kPhone === phoneDigits)
+      );
+    }) || null;
   },
 
-  async getAllKycRequests() {
+  async getAllKycRequests({ lite = false } = {}) {
     if (isConnected && pool) {
+      if (lite) {
+        const res = await pool.query(`
+          SELECT
+            id, driver_id, driver_name, driver_phone, driver_email,
+            license_number, badge_number, aadhar_number, pan_number,
+            vehicle_preference, experience_years, address, vehicle_reg, vehicle_type,
+            vehicle_details, face_verified, govt_verified, rto_dl_status,
+            uidai_aadhar_status, police_clearance_status, kyc_status, rejection_reason,
+            assigned_vehicle_reg, reviewed_by, submitted_at, verified_at,
+            live_face_photo_url, license_doc_url,
+            CASE
+              WHEN jsonb_typeof(documents) = 'object' AND documents <> '{}'::jsonb THEN (
+                SELECT jsonb_object_agg(
+                  k,
+                  jsonb_build_object(
+                    'file_name', v->>'file_name',
+                    'status', v->>'status',
+                    'expires_at', v->>'expires_at',
+                    'storage_key', v->>'storage_key',
+                    'has_data', (v ? 'data' OR v ? 'data_url' OR v ? 'storage_key')
+                  )
+                )
+                FROM jsonb_each(documents) AS t(k, v)
+              )
+              ELSE '{}'::jsonb
+            END AS documents,
+            CASE
+              WHEN face_document IS NOT NULL AND jsonb_typeof(face_document) = 'object' THEN
+                jsonb_build_object(
+                  'file_name', face_document->>'file_name',
+                  'status', face_document->>'status',
+                  'storage_key', face_document->>'storage_key',
+                  'has_data', (face_document ? 'data' OR face_document ? 'data_url' OR face_document ? 'storage_key')
+                )
+              ELSE NULL
+            END AS face_document
+          FROM driver_kyc
+          ORDER BY submitted_at DESC
+        `);
+        return res.rows;
+      }
       const res = await pool.query('SELECT * FROM driver_kyc ORDER BY submitted_at DESC');
       return res.rows;
     }
     return [...localStore.driver_kyc].sort((a, b) => new Date(b.submitted_at) - new Date(a.submitted_at));
+  },
+
+  async getKycDocumentData(kycId, docKey) {
+    let rec = null;
+    if (isConnected && pool) {
+      const res = await pool.query('SELECT id, documents, face_document, live_face_photo_url, license_doc_url FROM driver_kyc WHERE id::text = $1 OR driver_id::text = $1 LIMIT 1', [String(kycId)]);
+      rec = res.rows[0] || null;
+    } else {
+      rec = localStore.driver_kyc.find(k => String(k.id) === String(kycId) || String(k.driver_id) === String(kycId)) || null;
+    }
+    if (!rec) return null;
+    if (docKey === 'face' || docKey === 'passport_photo') {
+      const item = rec.face_document?.data || rec.face_document?.data_url ? rec.face_document : (rec.documents?.passport_photo || rec.face_document);
+      const url = item?.data || item?.data_url || rec.live_face_photo_url || null;
+      return { data: url, file_name: item?.file_name || 'passport_photo.jpg', storage_key: item?.storage_key || null, status: item?.status || 'PENDING' };
+    }
+    const item = rec.documents?.[docKey];
+    if (!item && docKey === 'dl' && rec.license_doc_url) {
+      return { data: rec.license_doc_url, file_name: 'driving_license.jpg', storage_key: null, status: 'PENDING' };
+    }
+    if (!item) return null;
+    return {
+      data: item.data || item.data_url || (docKey === 'dl' ? rec.license_doc_url : null) || null,
+      file_name: item.file_name || `${docKey}.jpg`,
+      storage_key: item.storage_key || null,
+      status: item.status || 'PENDING'
+    };
   },
 
   async reviewKyc(kycId, { action, assigned_vehicle_reg, rejection_reason, reviewed_by, login_id, password }) {
@@ -1170,7 +1467,7 @@ module.exports = {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        
+
         // Load existing record to get existing documents & face_document
         const existingRes = await client.query('SELECT * FROM driver_kyc WHERE id::text = $1 OR driver_id::text = $1 LIMIT 1', [String(kycId)]);
         const existingKyc = existingRes.rows[0];
@@ -1195,10 +1492,10 @@ module.exports = {
           WHERE id::text = $8 OR driver_id::text = $8
           RETURNING *
         `, [
-          updates.kyc_status, 
-          updates.assigned_vehicle_reg, 
-          updates.rejection_reason, 
-          updates.verified_at, 
+          updates.kyc_status,
+          updates.assigned_vehicle_reg || existingKyc?.assigned_vehicle_reg || existingKyc?.vehicle_reg || null,
+          updates.rejection_reason,
+          updates.verified_at,
           reviewed_by,
           JSON.stringify(docs),
           JSON.stringify(faceDoc),
@@ -1206,47 +1503,61 @@ module.exports = {
         ]);
         updatedKyc = result.rows[0];
 
+        if (updatedKyc && !isApproved) {
+          const rejectDigits = String(updatedKyc.driver_phone || '').replace(/\D/g, '').slice(-10);
+          await client.query(
+            `UPDATE users SET kyc_status = 'REJECTED' WHERE id::text = $1 OR ($2 <> '' AND REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g') LIKE '%' || $2)`,
+            [String(updatedKyc.driver_id || ''), rejectDigits]
+          );
+        }
+
         if (updatedKyc && isApproved) {
           const finalLoginEmail = String(login_id || updatedKyc.driver_email || `driver.${String(updatedKyc.driver_phone || '').replace(/\D/g, '')}@sjttravels.com`).toLowerCase().trim();
-          const rawPassword = String(password || 'driver123').trim();
+          const explicitPassword = String(password || '').trim();
+          const rawPassword = explicitPassword || 'driver123';
           const hashedPassword = await hashPassword(rawPassword);
+          const phoneDigits = String(updatedKyc.driver_phone || '').replace(/\D/g, '').slice(-10);
 
-          // Check if user already exists
+          // Check if user already exists (by id, email, or phone digits)
           const existingUserRes = await client.query(
-            'SELECT * FROM users WHERE id::text = $1 OR LOWER(email) = $2 LIMIT 1',
-            [String(updatedKyc.driver_id || ''), finalLoginEmail]
+            `SELECT * FROM users WHERE id::text = $1 OR LOWER(email) = $2 OR ($3 <> '' AND REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g') LIKE '%' || $3) LIMIT 1`,
+            [String(updatedKyc.driver_id || ''), finalLoginEmail, phoneDigits]
           );
 
+          const finalVehicleReg = updatedKyc.assigned_vehicle_reg || updatedKyc.vehicle_reg || null;
           if (existingUserRes.rows[0]) {
-            const uId = existingUserRes.rows[0].id;
+            const u = existingUserRes.rows[0];
+            const uId = u.id;
+            // Keep driver's own password created at signup unless admin explicitly passed a new password
+            const finalPassword = explicitPassword ? hashedPassword : u.password;
             await client.query(`
               UPDATE users 
-              SET email = $1, password = $2, name = $3, phone = $4, assigned_vehicle = $5, role = 'DRIVER', status = 'ACTIVE'
+              SET email = $1, password = $2, name = $3, phone = $4, assigned_vehicle = $5, role = 'DRIVER', status = 'ACTIVE', kyc_status = 'APPROVED'
               WHERE id = $6
-            `, [finalLoginEmail, hashedPassword, updatedKyc.driver_name, updatedKyc.driver_phone, updatedKyc.assigned_vehicle_reg, uId]);
+            `, [finalLoginEmail, finalPassword, updatedKyc.driver_name, updatedKyc.driver_phone, finalVehicleReg, uId]);
             await client.query('UPDATE driver_kyc SET driver_id = $1 WHERE id = $2', [uId, updatedKyc.id]);
             updatedKyc.driver_id = uId;
           } else {
-            const newDriverUserId = crypto.randomUUID();
+            const newDriverUserId = /^[0-9a-f-]{36}$/i.test(String(updatedKyc.driver_id || '')) ? updatedKyc.driver_id : crypto.randomUUID();
             await client.query(`
-              INSERT INTO users (id, email, password, name, phone, role, assigned_vehicle, duty_mode, is_online, status)
-              VALUES ($1, $2, $3, $4, $5, 'DRIVER', $6, 'OFF_DUTY', FALSE, 'ACTIVE')
-            `, [newDriverUserId, finalLoginEmail, hashedPassword, updatedKyc.driver_name, updatedKyc.driver_phone, updatedKyc.assigned_vehicle_reg]);
+              INSERT INTO users (id, email, password, name, phone, role, assigned_vehicle, duty_mode, is_online, status, kyc_status)
+              VALUES ($1, $2, $3, $4, $5, 'DRIVER', $6, $7, FALSE, 'ACTIVE', 'APPROVED')
+            `, [newDriverUserId, finalLoginEmail, hashedPassword, updatedKyc.driver_name, updatedKyc.driver_phone, finalVehicleReg, updatedKyc.vehicle_details?.duty_mode || 'COMPANY_DUTY']);
             await client.query('UPDATE driver_kyc SET driver_id = $1 WHERE id = $2', [newDriverUserId, updatedKyc.id]);
             updatedKyc.driver_id = newDriverUserId;
           }
 
           createdCredentials = {
             login_id: finalLoginEmail,
-            password: rawPassword,
-            name: updatedKyc.driver_name,
             phone: updatedKyc.driver_phone,
-            assigned_vehicle: updatedKyc.assigned_vehicle_reg
+            password: explicitPassword || '(Driver Signup Password / PIN)',
+            name: updatedKyc.driver_name,
+            assigned_vehicle: finalVehicleReg
           };
         }
         await client.query('COMMIT');
       } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch(() => { });
         throw e;
       } finally {
         client.release();
@@ -1364,9 +1675,9 @@ module.exports = {
       customer_phone: bookingData.customer_phone,
       customer_email: bookingData.customer_email || null,
       trip_type: bookingData.trip_type || 'Outstation',
-      pickup: bookingData.pickup,
-      destination: bookingData.destination,
-      journey_date: bookingData.journey_date,
+      pickup: bookingData.pickup || bookingData.pickup_location || bookingData.pickupLocation || 'Bangalore',
+      destination: bookingData.destination || bookingData.destination_location || bookingData.drop_location || bookingData.destinationLocation || 'Kempegowda International Airport (BLR)',
+      journey_date: bookingData.journey_date || bookingData.journeyDate || new Date().toISOString().slice(0, 10),
       return_date: bookingData.return_date || null,
       journey_time: bookingData.journey_time || '06:00 AM',
       passengers: parseInt(bookingData.passengers, 10) || 1,
@@ -1382,6 +1693,7 @@ module.exports = {
       assigned_driver_id: bookingData.assigned_driver_id || null,
       assigned_driver_name: bookingData.assigned_driver_name || null,
       assigned_driver_phone: bookingData.assigned_driver_phone || null,
+      start_otp: bookingData.start_otp || Math.floor(1000 + Math.random() * 9000).toString(),
       notes: bookingData.notes || '',
       created_at: new Date().toISOString()
     };
@@ -1406,9 +1718,9 @@ module.exports = {
             pickup, destination, journey_date, return_date, journey_time, passengers, vehicle_id,
             vehicle_name, vehicle_reg, quoted_amount, advance_paid, balance_amount,
             payment_method, payment_status, status, assigned_driver_id, assigned_driver_name,
-            assigned_driver_phone, notes, created_at
+            assigned_driver_phone, notes, start_otp, created_at
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27
           )
         `, [
           newBooking.id, newBooking.booking_code, newBooking.customer_name, newBooking.customer_phone, newBooking.customer_email,
@@ -1416,7 +1728,7 @@ module.exports = {
           newBooking.passengers, newBooking.vehicle_id, newBooking.vehicle_name, newBooking.vehicle_reg, newBooking.quoted_amount,
           newBooking.advance_paid, newBooking.balance_amount, newBooking.payment_method, newBooking.payment_status,
           newBooking.status, newBooking.assigned_driver_id, newBooking.assigned_driver_name, newBooking.assigned_driver_phone,
-          newBooking.notes, newBooking.created_at
+          newBooking.notes, newBooking.start_otp, newBooking.created_at
         ]);
 
         // 2. Atomically record Pay-In in Accounts Ledger if advance paid
@@ -1668,21 +1980,37 @@ module.exports = {
   },
 
   async updateBookingStatus(id, status) {
+    const rawId = String(id || '');
+    const cleanId = rawId.replace(/^#/, '');
     const persistedStatus = status === 'ON_TRIP' ? 'IN_PROGRESS' : status;
+    let updatedBooking = null;
+
     if (isConnected && pool) {
-      const result = await pool.query(
-        'UPDATE bookings SET status = $1, updated_at = NOW() WHERE id::text = $2 RETURNING *',
-        [persistedStatus, String(id)]
-      );
-      return result.rows[0] || null;
+      try {
+        const result = await pool.query(
+          'UPDATE bookings SET status = $1, updated_at = NOW() WHERE id::text = $2 OR UPPER(booking_code) = UPPER($2) OR UPPER(booking_code) = UPPER($3) RETURNING *',
+          [persistedStatus, cleanId, `#${cleanId}`]
+        );
+        if (result.rows && result.rows[0]) {
+          updatedBooking = result.rows[0];
+        }
+      } catch (e) {
+        console.error('PostgreSQL update booking status err:', e.message);
+      }
     }
 
-    const bIndex = localStore.bookings.findIndex(b => String(b.id) === String(id));
+    const bIndex = localStore.bookings.findIndex(b =>
+      String(b.id) === rawId ||
+      String(b.id) === cleanId ||
+      String(b.booking_code || '').toUpperCase() === cleanId.toUpperCase() ||
+      String(b.booking_code || '').toUpperCase() === `#${cleanId}`.toUpperCase()
+    );
     if (bIndex !== -1) {
       localStore.bookings[bIndex].status = persistedStatus;
       saveStore();
+      if (!updatedBooking) updatedBooking = localStore.bookings[bIndex];
     }
-    return bIndex !== -1 ? localStore.bookings[bIndex] : null;
+    return updatedBooking;
   },
 
   async updateBooking(id, updates) {
@@ -1700,15 +2028,25 @@ module.exports = {
         fields.push(`balance_amount = ${quoteParameter} - advance_paid`);
         fields.push(`payment_status = CASE WHEN advance_paid >= ${quoteParameter} THEN 'PAID' WHEN advance_paid > 0 THEN 'PARTIAL' ELSE 'PENDING' END`);
       }
+      const cleanId = String(id || '').replace(/^#/, '').trim();
+      values.push(cleanId);
+      const idParam = `$${values.length}`;
       if (fields.length === 0) {
-        const existing = await pool.query('SELECT * FROM bookings WHERE id::text = $1', [String(id)]);
+        const existing = await pool.query(`SELECT * FROM bookings WHERE id::text = ${idParam} OR booking_code = ${idParam} OR UPPER(booking_code) = UPPER(${idParam})`, [cleanId]);
         return existing.rows[0] || null;
       }
-      values.push(String(id));
-      const result = await pool.query(`UPDATE bookings SET ${fields.join(', ')}, updated_at = NOW() WHERE id::text = $${values.length} RETURNING *`, values);
+      const result = await pool.query(
+        `UPDATE bookings SET ${fields.join(', ')}, updated_at = NOW() WHERE id::text = ${idParam} OR booking_code = ${idParam} OR UPPER(booking_code) = UPPER(${idParam}) RETURNING *`,
+        values
+      );
       return result.rows[0] || null;
     }
-    const bIndex = localStore.bookings.findIndex(b => String(b.id) === String(id));
+    const cleanId = String(id || '').replace(/^#/, '').trim();
+    const bIndex = localStore.bookings.findIndex(b =>
+      String(b.id) === String(id) ||
+      String(b.id) === cleanId ||
+      String(b.booking_code || '').toUpperCase() === cleanId.toUpperCase()
+    );
     if (bIndex !== -1) {
       const cur = localStore.bookings[bIndex];
       const quoted = updates.quoted_amount !== undefined ? Number(updates.quoted_amount) : Number(cur.quoted_amount);
@@ -1730,14 +2068,42 @@ module.exports = {
   },
 
   async deleteBooking(id) {
-    const bIndex = localStore.bookings.findIndex(b => String(b.id) === String(id));
-    if (bIndex !== -1) {
-      localStore.bookings.splice(bIndex, 1);
-      saveStore();
+    const rawId = String(id || '').trim();
+    const cleanId = rawId.replace(/^#/, '').trim();
+    const bookingCodeFormatted = cleanId.startsWith('SJT-') ? cleanId : `SJT-${cleanId}`;
+
+    if (localStore.bookings) {
+      const bIndex = localStore.bookings.findIndex(b =>
+        String(b.id) === rawId ||
+        String(b.id) === cleanId ||
+        String(b.booking_code || '').toUpperCase() === cleanId.toUpperCase() ||
+        String(b.booking_code || '').toUpperCase() === `#${cleanId}`.toUpperCase() ||
+        String(b.booking_code || '').toUpperCase() === bookingCodeFormatted.toUpperCase()
+      );
+      if (bIndex !== -1) {
+        localStore.bookings.splice(bIndex, 1);
+        saveStore();
+      }
     }
     if (isConnected && pool) {
       try {
-        await pool.query('DELETE FROM bookings WHERE id::text = $1', [String(id)]);
+        await pool.query(`
+          DELETE FROM booking_payments 
+          WHERE booking_id IN (
+            SELECT id FROM bookings 
+            WHERE id::text = $1 OR booking_code = $1 OR UPPER(booking_code) = UPPER($1) OR UPPER(booking_code) = UPPER($2) OR UPPER(booking_code) = UPPER($3)
+          )
+        `, [cleanId, `#${cleanId}`, bookingCodeFormatted]);
+
+        await pool.query(`
+          DELETE FROM bookings 
+          WHERE id::text = $1 
+             OR booking_code = $1 
+             OR UPPER(booking_code) = UPPER($1) 
+             OR UPPER(booking_code) = UPPER($2)
+             OR UPPER(booking_code) = UPPER($3)
+             OR UPPER(booking_code) = UPPER($4)
+        `, [cleanId, `#${cleanId}`, bookingCodeFormatted, `#${bookingCodeFormatted}`]);
       } catch (e) {
         console.error('PostgreSQL booking delete err:', e.message);
       }
@@ -1745,55 +2111,126 @@ module.exports = {
     return true;
   },
 
+  async setBookingAdminMessage(id, message) {
+    const rawId = String(id || '');
+    const cleanId = rawId.replace(/^#/, '').trim();
+    const cleanMsg = message ? String(message).trim() : null;
+    let updatedBooking = null;
+
+    if (isConnected && pool) {
+      try {
+        const res = await pool.query(`
+          UPDATE bookings
+          SET admin_message = $1::text, 
+              admin_message_time = CASE WHEN $1::text IS NOT NULL THEN NOW() ELSE NULL END, 
+              updated_at = NOW()
+          WHERE id::text = $2 OR booking_code = $2 OR UPPER(booking_code) = UPPER($2) OR UPPER(booking_code) = UPPER($3)
+          RETURNING *
+        `, [cleanMsg, cleanId, `#${cleanId}`]);
+        if (res.rows && res.rows[0]) updatedBooking = res.rows[0];
+      } catch (e) {
+        console.error('PostgreSQL set admin message err:', e.message);
+      }
+    }
+
+    const bIndex = localStore.bookings.findIndex(b =>
+      String(b.id) === rawId ||
+      String(b.id) === cleanId ||
+      String(b.booking_code || '').toUpperCase() === cleanId.toUpperCase()
+    );
+    if (bIndex !== -1) {
+      localStore.bookings[bIndex] = {
+        ...localStore.bookings[bIndex],
+        admin_message: cleanMsg,
+        admin_message_time: cleanMsg ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString()
+      };
+      saveStore();
+      if (!updatedBooking) updatedBooking = localStore.bookings[bIndex];
+    }
+    return updatedBooking;
+  },
+
   async assignDriverToBooking(bookingId, { driver_id, driver_name, driver_phone, vehicle_reg }) {
+    const rawId = String(bookingId || '');
+    const cleanId = rawId.replace(/^#/, '');
     const updates = {
       assigned_driver_id: driver_id,
       assigned_driver_name: driver_name,
       assigned_driver_phone: driver_phone,
       vehicle_reg: vehicle_reg || null,
+      admin_message: null,
+      admin_message_time: null,
       status: 'ASSIGNED'
     };
+    let updatedBooking = null;
 
     if (isConnected && pool) {
-      const result = await pool.query(`
-        UPDATE bookings
-        SET assigned_driver_id = $1, assigned_driver_name = $2, assigned_driver_phone = $3,
-            vehicle_reg = $4, status = 'ASSIGNED', updated_at = NOW()
-        WHERE id::text = $5
-        RETURNING *
-      `, [driver_id, driver_name, driver_phone, vehicle_reg || null, String(bookingId)]);
-      return result.rows[0] || null;
+      try {
+        const result = await pool.query(`
+          UPDATE bookings
+          SET assigned_driver_id = $1, assigned_driver_name = $2, assigned_driver_phone = $3,
+              vehicle_reg = $4, status = 'ASSIGNED', admin_message = NULL, admin_message_time = NULL, updated_at = NOW()
+          WHERE id::text = $5 OR UPPER(booking_code) = UPPER($5) OR UPPER(booking_code) = UPPER($6)
+          RETURNING *
+        `, [driver_id, driver_name, driver_phone, vehicle_reg || null, cleanId, `#${cleanId}`]);
+        if (result.rows && result.rows[0]) {
+          updatedBooking = result.rows[0];
+        }
+      } catch (e) {
+        console.error('PostgreSQL assign driver err:', e.message);
+      }
     }
 
-    const bIndex = localStore.bookings.findIndex(b => String(b.id) === String(bookingId));
+    const bIndex = localStore.bookings.findIndex(b =>
+      String(b.id) === rawId ||
+      String(b.id) === cleanId ||
+      String(b.booking_code || '').toUpperCase() === cleanId.toUpperCase() ||
+      String(b.booking_code || '').toUpperCase() === `#${cleanId}`.toUpperCase()
+    );
     if (bIndex !== -1) {
       localStore.bookings[bIndex] = { ...localStore.bookings[bIndex], ...updates };
       saveStore();
+      if (!updatedBooking) updatedBooking = localStore.bookings[bIndex];
     }
 
-    return bIndex !== -1 ? localStore.bookings[bIndex] : null;
+    return updatedBooking;
   },
 
   async claimOpenBooking(bookingId, { driver_id, driver_name, driver_phone, vehicle_reg }) {
+    const rawId = String(bookingId || '');
+    const cleanId = rawId.replace(/^#/, '');
     if (isConnected && pool) {
-      const result = await pool.query(`
-        UPDATE bookings
-        SET assigned_driver_id = $1, assigned_driver_name = $2, assigned_driver_phone = $3,
-            vehicle_reg = $4, status = 'ASSIGNED', updated_at = NOW()
-        WHERE id::text = $5 AND assigned_driver_id IS NULL AND status IN ('CONFIRMED', 'REQUESTED')
-        RETURNING *
-      `, [driver_id, driver_name, driver_phone, vehicle_reg || null, String(bookingId)]);
-      return result.rows[0] || null;
+      try {
+        const result = await pool.query(`
+          UPDATE bookings
+          SET assigned_driver_id = $1, assigned_driver_name = $2, assigned_driver_phone = $3,
+              vehicle_reg = $4, status = 'ASSIGNED', admin_message = NULL, admin_message_time = NULL,
+              start_otp = COALESCE(start_otp, LPAD(FLOOR(RANDOM() * 9000 + 1000)::text, 4, '0')),
+              updated_at = NOW()
+          WHERE (id::text = $5 OR UPPER(booking_code) = UPPER($5) OR UPPER(booking_code) = UPPER($6))
+            AND assigned_driver_id IS NULL AND status IN ('CONFIRMED', 'REQUESTED', 'PENDING')
+          RETURNING *
+        `, [driver_id, driver_name, driver_phone, vehicle_reg || null, cleanId, `#${cleanId}`]);
+        if (result.rows && result.rows[0]) return result.rows[0];
+      } catch (e) {
+        console.error('claimOpenBooking pg err:', e.message);
+      }
     }
 
-    const bIndex = localStore.bookings.findIndex(b => String(b.id) === String(bookingId));
-    if (bIndex < 0 || localStore.bookings[bIndex].assigned_driver_id || !['CONFIRMED', 'REQUESTED'].includes(String(localStore.bookings[bIndex].status).toUpperCase())) return null;
+    const bIndex = localStore.bookings.findIndex(b =>
+      String(b.id) === rawId ||
+      String(b.id) === cleanId ||
+      String(b.booking_code || '').toUpperCase() === cleanId.toUpperCase()
+    );
+    if (bIndex < 0 || localStore.bookings[bIndex].assigned_driver_id || !['CONFIRMED', 'REQUESTED', 'PENDING'].includes(String(localStore.bookings[bIndex].status).toUpperCase())) return null;
     localStore.bookings[bIndex] = {
       ...localStore.bookings[bIndex],
       assigned_driver_id: driver_id,
       assigned_driver_name: driver_name,
       assigned_driver_phone: driver_phone,
       vehicle_reg: vehicle_reg || null,
+      start_otp: localStore.bookings[bIndex].start_otp || Math.floor(1000 + Math.random() * 9000).toString(),
       status: 'ASSIGNED'
     };
     saveStore();
@@ -1825,7 +2262,7 @@ module.exports = {
   async startDuty(dutyData) {
     const dutyNow = new Date();
     const dutyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(dutyNow);
-    const loginTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(dutyNow);
+    const loginTime = formatIstDateTime(dutyNow);
     const dutyCode = `DUTY-${Math.floor(1000 + Math.random() * 9000)}`;
     const newDuty = {
       id: dutyData.id || crypto.randomUUID(),
@@ -1837,7 +2274,7 @@ module.exports = {
       external_trip_id: dutyData.external_trip_id,
       pickup_location: dutyData.pickup_location,
       destination_location: dutyData.destination_location,
-      route_details: dutyData.shift_name ? `[${dutyData.shift_name}] ${dutyData.route_details || ''}` : (dutyData.route_details || ''),
+      route_details: dutyData.shift_name && !String(dutyData.route_details || '').startsWith(`[${dutyData.shift_name}]`) ? `[${dutyData.shift_name}] ${dutyData.route_details || ''}` : (dutyData.route_details || ''),
       vehicle_reg: dutyData.vehicle_reg,
       login_time: loginTime,
       logout_time: null,
@@ -1883,7 +2320,7 @@ module.exports = {
         await client.query('COMMIT');
         return result.rows[0] || newDuty;
       } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
+        await client.query('ROLLBACK').catch(() => { });
         throw e;
       } finally {
         client.release();
@@ -1901,7 +2338,7 @@ module.exports = {
 
   async endDuty(dutyId, { end_km, toll_parking, food_allowance }) {
     if (isConnected && pool) {
-      const logoutTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(new Date());
+      const logoutTime = formatIstDateTime(new Date());
       const result = await pool.query(`
         UPDATE company_duties
         SET end_km = $1, daily_km = $1 - start_km, toll_parking_allowance = $2,
@@ -1926,7 +2363,7 @@ module.exports = {
         daily_km: totalKm,
         toll_parking_allowance: Number(toll_parking) || 0,
         food_allowance: Number(food_allowance) || 0,
-        logout_time: new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(new Date()),
+        logout_time: formatIstDateTime(new Date()),
         status: 'SUBMITTED'
       };
 
@@ -1939,10 +2376,18 @@ module.exports = {
   },
 
   async verifyDuty(dutyId, { action, admin_note }) {
+    const rawId = String(dutyId || '');
+    const cleanId = rawId.replace(/^#/, '');
     const isApproved = action === 'APPROVE';
     const status = isApproved ? 'VERIFIED_BY_ADMIN' : 'REJECTED';
 
-    const dIndex = localStore.company_duties.findIndex(d => String(d.id) === String(dutyId) || String(d.duty_code) === String(dutyId));
+    const dIndex = localStore.company_duties.findIndex(d =>
+      String(d.id) === rawId ||
+      String(d.id) === cleanId ||
+      String(d.duty_code) === rawId ||
+      String(d.duty_code) === cleanId ||
+      String(d.duty_code) === `#${cleanId}`
+    );
     let updatedDuty = null;
     if (dIndex !== -1) {
       localStore.company_duties[dIndex].status = status;
@@ -1956,9 +2401,9 @@ module.exports = {
         const pRes = await pool.query(`
           UPDATE company_duties 
           SET status = $1, admin_note = $2 
-          WHERE id::text = $3 OR duty_code = $3 
+          WHERE id::text = $3 OR UPPER(duty_code) = UPPER($3) OR UPPER(duty_code) = UPPER($4)
           RETURNING *
-        `, [status, admin_note || null, String(dutyId)]);
+        `, [status, admin_note || null, cleanId, `#${cleanId}`]);
         if (pRes.rows && pRes.rows[0]) {
           updatedDuty = pRes.rows[0];
         }
@@ -1970,32 +2415,21 @@ module.exports = {
   },
 
   async updateDuty(id, updates) {
-    const dIdx = localStore.company_duties.findIndex(d => String(d.id) === String(id) || String(d.duty_code) === String(id));
+    const rawId = String(id || '').trim();
+    const cleanId = rawId.replace(/^#/, '').trim();
+    const dutyCodeFormatted = cleanId.startsWith('DUTY-') ? cleanId : `DUTY-${cleanId}`;
     let updatedDuty = null;
-    if (dIdx !== -1) {
-      const cur = localStore.company_duties[dIdx];
-      const startKm = updates.start_km !== undefined ? Number(updates.start_km) : Number(cur.start_km);
-      const endKm = updates.end_km !== undefined ? Number(updates.end_km) : Number(cur.end_km);
-      const dailyKm = endKm >= startKm ? (endKm - startKm) : cur.daily_km;
 
-      localStore.company_duties[dIdx] = {
-        ...cur,
-        ...updates,
-        start_km: startKm,
-        end_km: endKm,
-        daily_km: dailyKm
-      };
-      updatedDuty = localStore.company_duties[dIdx];
-      saveStore();
-    }
     if (isConnected && pool) {
       try {
         const fields = [];
         const values = [];
         let i = 1;
         for (const [k, v] of Object.entries(updates)) {
-          fields.push(`${k} = $${i++}`);
-          values.push(v);
+          if (v !== undefined) {
+            fields.push(`${k} = $${i++}`);
+            values.push(v);
+          }
         }
         if (updates.start_km !== undefined && updates.end_km !== undefined) {
           const s = Number(updates.start_km);
@@ -2005,30 +2439,110 @@ module.exports = {
             values.push(e - s);
           }
         }
-        values.push(String(id));
-        const pRes = await pool.query(
-          `UPDATE company_duties SET ${fields.join(', ')} WHERE id::text = $${i} OR duty_code = $${i} RETURNING *`,
-          values
-        );
-        if (pRes.rows && pRes.rows[0]) {
-          updatedDuty = pRes.rows[0];
+        if (fields.length > 0) {
+          values.push(cleanId);
+          values.push(`#${cleanId}`);
+          values.push(dutyCodeFormatted);
+          values.push(`#${dutyCodeFormatted}`);
+          const pRes = await pool.query(`
+            UPDATE company_duties 
+            SET ${fields.join(', ')} 
+            WHERE id::text = $${i} 
+               OR duty_code = $${i} 
+               OR duty_code = $${i + 1}
+               OR UPPER(duty_code) = UPPER($${i}) 
+               OR UPPER(duty_code) = UPPER($${i + 1})
+               OR UPPER(duty_code) = UPPER($${i + 2})
+               OR UPPER(duty_code) = UPPER($${i + 3})
+            RETURNING *
+          `, values);
+          if (pRes.rows && pRes.rows[0]) {
+            updatedDuty = pRes.rows[0];
+          }
+        }
+        if (!updatedDuty) {
+          const fetchRes = await pool.query(`
+            SELECT * FROM company_duties 
+            WHERE id::text = $1 
+               OR duty_code = $1 
+               OR duty_code = $2 
+               OR UPPER(duty_code) = UPPER($1) 
+               OR UPPER(duty_code) = UPPER($2)
+               OR UPPER(duty_code) = UPPER($3)
+               OR UPPER(duty_code) = UPPER($4)
+            LIMIT 1
+          `, [cleanId, `#${cleanId}`, dutyCodeFormatted, `#${dutyCodeFormatted}`]);
+          if (fetchRes.rows && fetchRes.rows[0]) {
+            updatedDuty = fetchRes.rows[0];
+          }
         }
       } catch (e) {
         console.error('PostgreSQL update duty err:', e.message);
+      }
+    }
+
+    if (localStore.company_duties) {
+      const dIdx = localStore.company_duties.findIndex(d =>
+        String(d.id) === rawId ||
+        String(d.id) === cleanId ||
+        String(d.duty_code) === rawId ||
+        String(d.duty_code) === cleanId ||
+        String(d.duty_code) === `#${cleanId}` ||
+        String(d.duty_code) === dutyCodeFormatted ||
+        String(d.duty_code) === `#${dutyCodeFormatted}`
+      );
+      if (dIdx !== -1) {
+        const cur = localStore.company_duties[dIdx];
+        const startKm = updates.start_km !== undefined ? Number(updates.start_km) : Number(cur.start_km);
+        const endKm = updates.end_km !== undefined ? Number(updates.end_km) : Number(cur.end_km);
+        const dailyKm = endKm >= startKm ? (endKm - startKm) : cur.daily_km;
+
+        localStore.company_duties[dIdx] = {
+          ...cur,
+          ...updates,
+          start_km: startKm,
+          end_km: endKm,
+          daily_km: dailyKm
+        };
+        if (!updatedDuty) updatedDuty = localStore.company_duties[dIdx];
+        saveStore();
       }
     }
     return updatedDuty;
   },
 
   async deleteDuty(id) {
-    const dIdx = localStore.company_duties.findIndex(d => String(d.id) === String(id) || String(d.duty_code) === String(id));
-    if (dIdx !== -1) {
-      localStore.company_duties.splice(dIdx, 1);
-      saveStore();
+    const rawId = String(id || '').trim();
+    const cleanId = rawId.replace(/^#/, '').trim();
+    const dutyCodeFormatted = cleanId.startsWith('DUTY-') ? cleanId : `DUTY-${cleanId}`;
+
+    if (localStore.company_duties) {
+      const dIdx = localStore.company_duties.findIndex(d =>
+        String(d.id) === rawId ||
+        String(d.id) === cleanId ||
+        String(d.duty_code) === rawId ||
+        String(d.duty_code) === cleanId ||
+        String(d.duty_code) === `#${cleanId}` ||
+        String(d.duty_code) === dutyCodeFormatted ||
+        String(d.duty_code) === `#${dutyCodeFormatted}`
+      );
+      if (dIdx !== -1) {
+        localStore.company_duties.splice(dIdx, 1);
+        saveStore();
+      }
     }
     if (isConnected && pool) {
       try {
-        await pool.query('DELETE FROM company_duties WHERE id::text = $1 OR duty_code = $1', [String(id)]);
+        await pool.query(`
+          DELETE FROM company_duties 
+          WHERE id::text = $1 
+             OR duty_code = $1 
+             OR duty_code = $2 
+             OR UPPER(duty_code) = UPPER($1) 
+             OR UPPER(duty_code) = UPPER($2)
+             OR UPPER(duty_code) = UPPER($3)
+             OR UPPER(duty_code) = UPPER($4)
+        `, [cleanId, `#${cleanId}`, dutyCodeFormatted, `#${dutyCodeFormatted}`]);
       } catch (e) {
         console.error('PostgreSQL delete duty err:', e.message);
       }
@@ -2116,12 +2630,12 @@ module.exports = {
     const todayBookings = bookings.filter(b => b.status !== 'CANCELLED' && (toDateStr(b.created_at).startsWith(todayStr) || toDateStr(b.journey_date) === todayStr));
     const todayDuties = duties.filter(d => toDateStr(d.duty_date).startsWith(todayStr) || toDateStr(d.created_at).startsWith(todayStr));
     const todayRevenue = todayBookings.reduce((sum, b) => sum + (Number(b.quoted_amount) || 0), 0) +
-                         todayDuties.reduce((sum, d) => sum + ((Number(d.daily_km) || 0) * 16), 0);
+      todayDuties.reduce((sum, d) => sum + ((Number(d.daily_km) || 0) * 16), 0);
 
     const yestBookings = bookings.filter(b => b.status !== 'CANCELLED' && (toDateStr(b.created_at).startsWith(yestStr) || toDateStr(b.journey_date) === yestStr));
     const yestDuties = duties.filter(d => toDateStr(d.duty_date).startsWith(yestStr) || toDateStr(d.created_at).startsWith(yestStr));
     const yestRevenue = yestBookings.reduce((sum, b) => sum + (Number(b.quoted_amount) || 0), 0) +
-                        yestDuties.reduce((sum, d) => sum + ((Number(d.daily_km) || 0) * 16), 0);
+      yestDuties.reduce((sum, d) => sum + ((Number(d.daily_km) || 0) * 16), 0);
 
     const last7Days = [];
     for (let i = 6; i >= 0; i--) {
@@ -2132,7 +2646,7 @@ module.exports = {
       const dayB = bookings.filter(b => b.status !== 'CANCELLED' && (toDateStr(b.created_at).startsWith(ds) || toDateStr(b.journey_date) === ds));
       const dayD = duties.filter(dut => toDateStr(dut.duty_date).startsWith(ds) || toDateStr(dut.created_at).startsWith(ds));
       const rev = dayB.reduce((s, b) => s + (Number(b.quoted_amount) || 0), 0) +
-                  dayD.reduce((s, dut) => s + ((Number(dut.daily_km) || 0) * 16), 0);
+        dayD.reduce((s, dut) => s + ((Number(dut.daily_km) || 0) * 16), 0);
       last7Days.push({
         date: ds,
         label: dayName,
@@ -2168,9 +2682,7 @@ module.exports = {
     const curMonthData = monthlyBreakdown[now.getMonth()] || { totalRevenue: 0, driverExpense: 0, netMargin: 0, tripsCount: 0 };
 
     const yearlyTotals = {
-      [currentYear]: monthlyBreakdown.reduce((s, m) => s + m.totalRevenue, 0),
-      [currentYear - 1]: 4850000,
-      [currentYear - 2]: 3920000
+      [currentYear]: monthlyBreakdown.reduce((s, m) => s + m.totalRevenue, 0)
     };
 
     const confirmedBookings = bookings.filter(b => b.status !== 'CANCELLED');
@@ -2179,7 +2691,7 @@ module.exports = {
     const totalPendingBalances = confirmedBookings.reduce((s, b) => s + (Number(b.balance_amount) || 0), 0);
     const totalDutyKM = duties.reduce((s, d) => s + (Number(d.daily_km) || 0), 0);
     const totalDutyRevenue = totalDutyKM * 16;
-    const totalGrossRevenue = totalBookingsRevenue + totalDutyRevenue;
+    const totalGrossRevenue = totalBookingsRevenue;
 
     const totalAllowancesPaid = duties.reduce((s, d) => s + (Number(d.toll_parking_allowance) || 0) + (Number(d.food_allowance) || 0), 0);
     const totalDriverKmBonus = Math.round(totalDutyKM * 2.5);
@@ -2220,20 +2732,40 @@ module.exports = {
   },
 
   async getDriverAttendanceAndPayroll(monthYear) {
-    const drivers = await this.getDrivers();
-    const duties = await this.getDuties();
-    const bookings = await this.getBookings();
+    const [drivers, duties, bookings, payoutTxs] = await Promise.all([
+      this.getDrivers(),
+      this.getDuties(),
+      this.getBookings(),
+      this.getTransactions({ type: 'PAY_OUT' })
+    ]);
     const now = new Date();
     const indiaDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
-    const selectedMonth = monthYear || indiaDate.slice(0, 7);
+    const selectedMonth = monthYear && /^\d{4}-\d{2}$/.test(String(monthYear)) ? String(monthYear) : indiaDate.slice(0, 7);
+    const [yrNum, moNum] = selectedMonth.split('-').map(Number);
+    const daysInMonth = new Date(yrNum, moNum, 0).getDate();
+
+    const weekBuckets = [
+      { week: 1, label: 'Week 1 (1–7)', startDay: 1, endDay: 7 },
+      { week: 2, label: 'Week 2 (8–14)', startDay: 8, endDay: 14 },
+      { week: 3, label: 'Week 3 (15–21)', startDay: 15, endDay: 21 },
+      { week: 4, label: 'Week 4 (22–28)', startDay: 22, endDay: 28 },
+      { week: 5, label: `Week 5 (29–${daysInMonth})`, startDay: 29, endDay: daysInMonth }
+    ].filter(w => w.startDay <= daysInMonth);
 
     return drivers.map(drv => {
-      const driverDuties = duties.filter(d => 
-        (String(d.driver_id) === String(drv.id) || (d.driver_name && d.driver_name.toLowerCase() === drv.name.toLowerCase())) &&
-        (d.duty_date || d.created_at || '').startsWith(selectedMonth) && d.status !== 'REJECTED'
-      );
+      const driverNameLower = String(drv.name || '').trim().toLowerCase();
+      const driverVehClean = String(drv.assignedVehicleReg || '').replace(/\s+/g, '').toUpperCase();
 
-      const uniqueDays = new Set(driverDuties.map(d => d.duty_date || (d.created_at ? d.created_at.slice(0, 10) : '')));
+      const driverDuties = duties.filter(d => {
+        const dDate = String(d.duty_date || (d.created_at ? new Date(d.created_at).toISOString().slice(0, 10) : ''));
+        return (
+          (String(d.driver_id) === String(drv.id) || (d.driver_name && String(d.driver_name).trim().toLowerCase() === driverNameLower)) &&
+          dDate.startsWith(selectedMonth) &&
+          String(d.status).toUpperCase() !== 'REJECTED'
+        );
+      });
+
+      const uniqueDays = new Set(driverDuties.map(d => String(d.duty_date || (d.created_at ? String(d.created_at).slice(0, 10) : ''))));
       uniqueDays.delete('');
       const daysWorked = uniqueDays.size;
 
@@ -2243,6 +2775,85 @@ module.exports = {
       const totalFoodAllowance = driverDuties.reduce((s, d) => s + (Number(d.food_allowance) || 0), 0);
       const totalDutyAllowance = totalTollParking + totalFoodAllowance;
 
+      // Daily Pay-Outs (CNG Fuel, Cash Advances, Tolls, Driver Daily Payouts) recorded in company_transactions
+      const matchedPayouts = (payoutTxs || []).filter(tx => {
+        const txDate = String(tx.date || (tx.created_at ? String(tx.created_at).slice(0, 10) : ''));
+        if (!txDate.startsWith(selectedMonth)) return false;
+        const cat = String(tx.category || '').toUpperCase();
+        if (cat === 'MONTHLY_SALARY_SETTLEMENT') return false;
+        if (tx.driver_id && String(tx.driver_id) === String(drv.id)) return true;
+        const partyLower = String(tx.party_name || '').toLowerCase();
+        const titleLower = String(tx.title || '').toLowerCase();
+        const notesLower = String(tx.notes || '').toLowerCase();
+        const nameMatch = driverNameLower.length >= 3 && (partyLower.includes(driverNameLower) || titleLower.includes(driverNameLower) || notesLower.includes(driverNameLower));
+        const vehMatch = driverVehClean.length >= 6 && driverVehClean !== 'NOTASSIGNED' && (
+          partyLower.replace(/\s+/g, '').toUpperCase().includes(driverVehClean) ||
+          titleLower.replace(/\s+/g, '').toUpperCase().includes(driverVehClean)
+        );
+        return nameMatch || vehMatch;
+      });
+      const payoutDeductions = matchedPayouts.reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
+      const payoutItems = matchedPayouts.map(tx => ({
+        id: tx.id,
+        date: String(tx.date || String(tx.created_at || '').slice(0, 10)),
+        category: tx.category || 'DRIVER_PAYOUT',
+        title: tx.title || tx.party_name,
+        amount: Number(tx.amount) || 0,
+        payment_mode: tx.payment_mode || 'CASH'
+      }));
+
+      // Daily Calendar Breakdown for ALL dates of the selected month (01..daysInMonth)
+      const dailyBreakdown = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${selectedMonth}-${String(day).padStart(2, '0')}`;
+        const dayDuties = driverDuties.filter(d => String(d.duty_date || String(d.created_at || '').slice(0, 10)) === dateStr);
+        const dayPayouts = payoutItems.filter(p => p.date === dateStr);
+        const dayKm = dayDuties.reduce((s, d) => s + (Number(d.daily_km) || 0), 0);
+        const dayAllowances = dayDuties.reduce((s, d) => s + (Number(d.toll_parking_allowance) || 0) + (Number(d.food_allowance) || 0), 0);
+        const dayPayoutSum = dayPayouts.reduce((s, p) => s + p.amount, 0);
+        dailyBreakdown.push({
+          date: dateStr,
+          day,
+          shifts_count: dayDuties.length,
+          completed_shifts: dayDuties.filter(d => d.logout_time).length,
+          total_km: dayKm,
+          allowances: dayAllowances,
+          payout_deductions: dayPayoutSum,
+          companies: Array.from(new Set(dayDuties.map(d => d.company_name).filter(Boolean))),
+          trip_ids: dayDuties.map(d => d.external_trip_id).filter(Boolean),
+          duties: dayDuties.map(d => ({
+            id: d.id,
+            duty_code: d.duty_code,
+            shift_name: d.shift_name || 'Shift 1',
+            company_name: d.company_name,
+            trip_id: d.external_trip_id || '',
+            pickup_location: d.pickup_location || '',
+            destination_location: d.destination_location || '',
+            login_time: d.login_time || '',
+            logout_time: d.logout_time || '',
+            start_km: Number(d.start_km) || 0,
+            end_km: d.end_km !== null && d.end_km !== undefined ? Number(d.end_km) : null,
+            daily_km: Number(d.daily_km) || 0,
+            status: d.status
+          }))
+        });
+      }
+
+      // Weekly Breakdown (Weeks 1..5)
+      const weeklyBreakdown = weekBuckets.map(wb => {
+        const weekDays = dailyBreakdown.filter(d => d.day >= wb.startDay && d.day <= wb.endDay);
+        return {
+          week: wb.week,
+          label: wb.label,
+          days_worked: weekDays.filter(d => d.shifts_count > 0).length,
+          shifts_count: weekDays.reduce((s, d) => s + d.shifts_count, 0),
+          completed_shifts: weekDays.reduce((s, d) => s + d.completed_shifts, 0),
+          total_km: weekDays.reduce((s, d) => s + d.total_km, 0),
+          allowances: weekDays.reduce((s, d) => s + d.allowances, 0),
+          payout_deductions: weekDays.reduce((s, d) => s + d.payout_deductions, 0)
+        };
+      });
+
       const salarySettings = drv.monthlySalarySettings || {};
       const baseSalary = Number(salarySettings.baseSalary) || 0;
       const perKmRate = Number(salarySettings.perKmRate) || 0;
@@ -2250,12 +2861,12 @@ module.exports = {
       const attendanceBonus = daysWorked * 250;
       const kmIncentive = Math.round(totalKm * perKmRate);
       const grossSalary = baseSalary + attendanceBonus + kmIncentive + (completedDuties.length * perDutyAllowance) + totalDutyAllowance;
-      const deductions = 0;
-      const netPayable = grossSalary - deductions;
+      const deductions = payoutDeductions;
+      const netPayable = Math.max(0, grossSalary - deductions);
 
-      const assignedTrips = bookings.filter(b => 
+      const assignedTrips = bookings.filter(b =>
         (String(b.assigned_driver_id) === String(drv.id) || b.assigned_driver_name === drv.name) &&
-        (b.journey_date || b.created_at || '').startsWith(selectedMonth)
+        String(b.journey_date || b.created_at || '').startsWith(selectedMonth)
       );
 
       return {
@@ -2267,6 +2878,7 @@ module.exports = {
         month: selectedMonth,
         days_present: daysWorked,
         total_duties_completed: completedDuties.length,
+        total_shifts_all: driverDuties.length,
         total_passenger_trips: assignedTrips.length,
         total_km: totalKm,
         base_salary: baseSalary,
@@ -2275,11 +2887,15 @@ module.exports = {
         per_km_rate: perKmRate,
         per_duty_allowance: completedDuties.length * perDutyAllowance,
         daily_allowances: totalDutyAllowance,
+        payout_deductions: payoutDeductions,
+        payout_items: payoutItems,
         deductions,
         gross_salary: grossSalary,
         net_payable: netPayable,
         salary_status: 'PENDING_APPROVAL',
-        duty_dates: Array.from(uniqueDays)
+        duty_dates: Array.from(uniqueDays),
+        daily_breakdown: dailyBreakdown,
+        weekly_breakdown: weeklyBreakdown
       };
     });
   },
@@ -2290,7 +2906,7 @@ module.exports = {
       try {
         const res = await pool.query('SELECT * FROM invoices ORDER BY created_at DESC');
         if (res.rows && res.rows.length > 0) return res.rows;
-      } catch (e) {}
+      } catch (e) { }
     }
     return localStore.invoices;
   },
@@ -2440,7 +3056,7 @@ module.exports = {
         q += ' ORDER BY created_at DESC';
         const res = await pool.query(q, params);
         if (res.rows && res.rows.length > 0) return res.rows;
-      } catch (e) {}
+      } catch (e) { }
     }
 
     let list = localStore.transactions || [];
@@ -2464,11 +3080,12 @@ module.exports = {
       reference_no: txData.reference_no || `REF-${Math.floor(100000 + Math.random() * 900000)}`,
       party_name: txData.party_name || 'SJT Tours & Travels',
       party_type: txData.party_type || 'CUSTOMER',
+      driver_id: txData.driver_id || null,
       related_booking_code: txData.related_booking_code || null,
       related_invoice_no: txData.related_invoice_no || null,
       related_duty_code: txData.related_duty_code || null,
       date: txData.date || new Date().toISOString().split('T')[0],
-      time: txData.time || new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      time: txData.time || formatIstDateTime(new Date()),
       status: txData.status || 'COMPLETED',
       notes: txData.notes || '',
       created_at: new Date().toISOString()
@@ -2483,12 +3100,12 @@ module.exports = {
         await pool.query(`
           INSERT INTO company_transactions (
             id, type, category, title, amount, payment_mode, reference_no,
-            party_name, party_type, related_booking_code, related_invoice_no,
+            party_name, party_type, driver_id, related_booking_code, related_invoice_no,
             related_duty_code, date, time, status, notes, created_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         `, [
           newTx.id, newTx.type, newTx.category, newTx.title, newTx.amount, newTx.payment_mode,
-          newTx.reference_no, newTx.party_name, newTx.party_type, newTx.related_booking_code,
+          newTx.reference_no, newTx.party_name, newTx.party_type, newTx.driver_id, newTx.related_booking_code,
           newTx.related_invoice_no, newTx.related_duty_code, newTx.date, newTx.time,
           newTx.status, newTx.notes, newTx.created_at
         ]);
@@ -2516,21 +3133,23 @@ module.exports = {
     if (isConnected && pool) {
       try {
         await pool.query('DELETE FROM company_transactions WHERE id = $1', [id]);
-      } catch (e) {}
+      } catch (e) { }
     }
     return true;
   },
 
   async getAccountsSummary() {
-    const txs = localStore.transactions || [];
-    const invoices = localStore.invoices || [];
+    const [txs, invoices] = await Promise.all([
+      this.getTransactions(),
+      this.getInvoices()
+    ]);
 
     let totalPayIn = 0;
     let totalPayOut = 0;
     let pendingPayIn = 0;
     let pendingPayOut = 0;
 
-    for (const t of txs) {
+    for (const t of (txs || [])) {
       const amt = Number(t.amount) || 0;
       if (t.type === 'PAY_IN') {
         if (t.status === 'COMPLETED') totalPayIn += amt;
@@ -2543,7 +3162,7 @@ module.exports = {
 
     let totalInvoiced = 0;
     let unpaidInvoiced = 0;
-    for (const inv of invoices) {
+    for (const inv of (invoices || [])) {
       const amt = Number(inv.grand_total || inv.totalAmount) || 0;
       totalInvoiced += amt;
       if (inv.status !== 'PAID') {
@@ -2552,21 +3171,96 @@ module.exports = {
     }
 
     const netCashMovement = totalPayIn - totalPayOut;
-    // Commercial passenger transport GST under SAC 996412 (5% without ITC)
     const estimatedGstLiability = Math.round((totalPayIn * 5) / 105);
 
     return {
       totalPayIn,
       totalPayOut,
       netCashMovement,
-      netProfit: netCashMovement, // Maintained for UI card backward-compatibility
+      netProfit: netCashMovement,
       estimatedGstLiability,
       totalInvoiced,
       unpaidInvoiced,
       pendingPayIn,
       pendingPayOut,
-      transactionCount: txs.length,
-      invoiceCount: invoices.length
+      transactionCount: (txs || []).length,
+      invoiceCount: (invoices || []).length
     };
+  },
+
+  // --- CORPORATE CLIENT COMPANIES DIRECTORY ---
+  async getCompanies() {
+    if (isConnected && pool) {
+      try {
+        const res = await pool.query('SELECT * FROM companies ORDER BY created_at DESC, name ASC');
+        if (res.rows && res.rows.length > 0) return res.rows;
+      } catch (e) { }
+    }
+    if (!localStore.companies || localStore.companies.length === 0) {
+      localStore.companies = [...DEFAULT_CORPORATE_COMPANIES];
+    }
+    return localStore.companies;
+  },
+
+  async saveCompany(compData) {
+    const cleanName = String(compData.name || '').trim();
+    if (!cleanName) throw new Error('Company name is required');
+    const rec = {
+      id: compData.id || `comp-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      name: cleanName,
+      client_type: compData.client_type || compData.clientType || 'CORPORATE',
+      gstin: String(compData.gstin || '').trim(),
+      phone: String(compData.phone || '').trim(),
+      address: String(compData.address || '').trim(),
+      place_of_supply: String(compData.place_of_supply || compData.placeOfSupply || '29-Karnataka').trim(),
+      default_vehicle_type: String(compData.default_vehicle_type || compData.defaultVehicleType || 'SEDAN').trim(),
+      default_vehicle_model: String(compData.default_vehicle_model || compData.defaultVehicleModel || '').trim(),
+      default_vehicle_reg: String(compData.default_vehicle_reg || compData.defaultVehicleReg || '').trim(),
+      default_item_name: String(compData.default_item_name || compData.defaultItemName || 'Passenger Transport Services').trim(),
+      default_hsn_sac: String(compData.default_hsn_sac || compData.defaultHsnSac || '9964').trim(),
+      default_rate_per_unit: Number(compData.default_rate_per_unit ?? compData.defaultRatePerUnit) || 650,
+      default_gst_rate: Number(compData.default_gst_rate ?? compData.defaultGstRate) || 18,
+      created_at: new Date().toISOString()
+    };
+
+    if (!localStore.companies) localStore.companies = [...DEFAULT_CORPORATE_COMPANIES];
+    localStore.companies = [rec, ...localStore.companies.filter(c => c.id !== rec.id && c.name.toLowerCase() !== rec.name.toLowerCase())];
+    saveStore();
+
+    if (isConnected && pool) {
+      try {
+        await pool.query(
+          `INSERT INTO companies (
+             id, name, client_type, gstin, phone, address, place_of_supply,
+             default_vehicle_type, default_vehicle_model, default_vehicle_reg,
+             default_item_name, default_hsn_sac, default_rate_per_unit, default_gst_rate, created_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           ON CONFLICT (id) DO UPDATE SET
+             name = EXCLUDED.name, client_type = EXCLUDED.client_type, gstin = EXCLUDED.gstin,
+             phone = EXCLUDED.phone, address = EXCLUDED.address, place_of_supply = EXCLUDED.place_of_supply,
+             default_vehicle_type = EXCLUDED.default_vehicle_type, default_vehicle_model = EXCLUDED.default_vehicle_model,
+             default_vehicle_reg = EXCLUDED.default_vehicle_reg, default_item_name = EXCLUDED.default_item_name,
+             default_hsn_sac = EXCLUDED.default_hsn_sac, default_rate_per_unit = EXCLUDED.default_rate_per_unit,
+             default_gst_rate = EXCLUDED.default_gst_rate`,
+          [
+            rec.id, rec.name, rec.client_type, rec.gstin, rec.phone, rec.address, rec.place_of_supply,
+            rec.default_vehicle_type, rec.default_vehicle_model, rec.default_vehicle_reg,
+            rec.default_item_name, rec.default_hsn_sac, rec.default_rate_per_unit, rec.default_gst_rate, rec.created_at
+          ]
+        );
+      } catch (e) { console.error('PostgreSQL saveCompany err:', e.message); }
+    }
+    return rec;
+  },
+
+  async deleteCompany(id) {
+    if (localStore.companies) {
+      localStore.companies = localStore.companies.filter(c => String(c.id) !== String(id));
+      saveStore();
+    }
+    if (isConnected && pool) {
+      try { await pool.query('DELETE FROM companies WHERE id = $1', [String(id)]); } catch {}
+    }
+    return true;
   }
 };
