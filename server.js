@@ -1188,15 +1188,8 @@ app.get('/api/admin/kyc-requests', authenticateToken, requireRoles(['ADMIN']), a
 
 app.get('/api/admin/kyc/:id/document/:docKey', async (req, res) => {
   const tokenParam = req.query?.token ? String(req.query.token).trim() : '';
-  const authHeader = String(req.headers.authorization || '');
-  const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : tokenParam;
-  let requester = null;
-  if (rawToken) {
-    try {
-      const payload = verifySignedToken(rawToken);
-      if (payload?.sub) requester = await db.getUserById(payload.sub);
-    } catch {}
-  }
+  const authHeader = req.headers.authorization || (tokenParam ? `Bearer ${tokenParam}` : '');
+  const requester = authHeader ? await getUserFromBearer({ headers: { authorization: authHeader } }) : null;
   if (!requester || requester.role !== 'ADMIN') {
     return res.status(401).json({ error: 'Admin authentication required.' });
   }
