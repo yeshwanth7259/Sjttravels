@@ -91,8 +91,10 @@ const normalizeKycRecord = kyc => {
     vehicle_details: vd,
     documents: docs,
     face_document: faceDoc,
-    live_face_photo_url: kyc.live_face_photo_url || faceDoc?.data || faceDoc?.data_url || docs.passport_photo?.data || null,
+    live_face_photo_url: kyc.live_face_photo_url || faceDoc?.data || faceDoc?.data_url || docs.passport_photo?.data || docs.passport_photo?.data_url || null,
     license_doc_url: kyc.license_doc_url || docs.dl?.data || docs.dl?.data_url || null,
+    has_face_photo: Boolean(kyc.has_face_photo || kyc.live_face_photo_url || faceDoc?.has_data || faceDoc?.data || faceDoc?.data_url || docs.passport_photo?.has_data || docs.passport_photo?.data || docs.passport_photo?.storage_key),
+    has_license_doc: Boolean(kyc.has_license_doc || kyc.license_doc_url || docs.dl?.has_data || docs.dl?.data || docs.dl?.data_url || docs.dl?.storage_key),
     duty_mode: kyc.duty_mode || vd.duty_mode || null,
     vehicle_model: kyc.vehicle_model || vd.vehicle_model || vd.make_model || '',
     seating_capacity: kyc.seating_capacity || vd.seating_capacity || vd.seats || ''
@@ -1184,10 +1186,53 @@ app.get('/api/admin/kyc-requests', authenticateToken, requireRoles(['ADMIN']), a
   res.json(requests.map(kyc => sanitizeKycForAdmin(getEffectiveDriverKyc(kyc))));
 });
 
-app.get('/api/admin/kyc/:id/document/:docKey', authenticateToken, requireRoles(['ADMIN']), async (req, res) => {
+app.get('/api/admin/kyc/:id/document/:docKey', async (req, res) => {
+  const tokenParam = req.query?.token ? String(req.query.token).trim() : '';
+  const authHeader = String(req.headers.authorization || '');
+  const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : tokenParam;
+  let requester = null;
+  if (rawToken) {
+    try {
+      const payload = verifySignedToken(rawToken);
+      if (payload?.sub) requester = await db.getUserById(payload.sub);
+    } catch {}
+  }
+  if (!requester || requester.role !== 'ADMIN') {
+    return res.status(401).json({ error: 'Admin authentication required.' });
+  }
   const doc = await db.getKycDocumentData(req.params.id, req.params.docKey);
   if (!doc || (!doc.data && !doc.storage_key)) return res.status(404).json({ error: 'Document file not found.' });
+  const isRaw = req.query?.raw === '1' || req.query?.raw === 'true';
+  if (isRaw) {
+    if (doc.data && String(doc.data).startsWith('data:')) {
+      const match = String(doc.data).match(/^data:([^;]+);base64,(.+)$/s);
+      if (match) {
+        res.setHeader('Content-Type', match[1]);
+        res.setHeader('Cache-Control', 'private, max-age=120');
+        return res.send(Buffer.from(match[2], 'base64'));
+      }
+    }
+    if (doc.storage_key) {
+      const file = privateDocuments.getLocalPath(doc.storage_key);
+      if (fs.existsSync(file)) {
+        res.setHeader('Content-Type', doc.content_type || 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=120');
+        return fs.createReadStream(file).pipe(res);
+      }
+    }
+    return res.status(404).json({ error: 'Binary document unavailable.' });
+  }
   res.json(doc);
+});
+
+app.post('/api/admin/kyc/:id/upload-docs', authenticateToken, requireRoles(['ADMIN']), async (req, res) => {
+  try {
+    const updated = await db.adminUpdateKycAndDocs(req.params.id, req.body || {});
+    if (!updated) return res.status(404).json({ error: 'Driver KYC record not found.' });
+    res.json({ success: true, kyc: sanitizeKycForAdmin(getEffectiveDriverKyc(updated)) });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to update driver KYC documents.' });
+  }
 });
 
 app.post('/api/admin/kyc/:id/document-review', authenticateToken, requireRoles(['ADMIN']), async (req, res) => {
