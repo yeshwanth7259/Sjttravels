@@ -1241,7 +1241,7 @@ module.exports = {
       driverUsers = localStore.users.filter(u => u.role === 'DRIVER');
     }
 
-    const allKyc = await this.getAllKycRequests();
+    const allKyc = await this.getAllKycRequests({ lite: true });
 
     return driverUsers.map(u => {
       const uDigits = String(u.phone || '').replace(/\D/g, '').slice(-10);
@@ -1722,6 +1722,20 @@ module.exports = {
       return result.rows[0] || null;
     }
     return localStore.driver_kyc.find(k => String(k.id) === String(kycId) || String(k.driver_id) === String(kycId)) || null;
+  },
+
+  async deleteKyc(kycId) {
+    if (isConnected && pool) {
+      const result = await pool.query('DELETE FROM driver_kyc WHERE id::text = $1 OR driver_id::text = $1 RETURNING id, driver_name', [String(kycId)]);
+      return result.rows[0] || null;
+    }
+    const idx = localStore.driver_kyc.findIndex(k => String(k.id) === String(kycId) || String(k.driver_id) === String(kycId));
+    if (idx >= 0) {
+      const [removed] = localStore.driver_kyc.splice(idx, 1);
+      saveStore();
+      return removed;
+    }
+    return null;
   },
 
   // --- BOOKINGS ---

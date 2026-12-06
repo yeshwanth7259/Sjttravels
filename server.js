@@ -24,10 +24,12 @@ if (process.env.NODE_ENV === 'production') privateDocuments.validateProductionCo
 const SESSION_SECRET = configuredSessionSecret || crypto.randomBytes(32).toString('hex');
 
 const allowedOrigins = new Set(String(process.env.CORS_ORIGIN || '').split(',').map(origin => origin.trim()).filter(Boolean));
-app.use(cors({ origin(origin, callback) {
-  if (!origin || process.env.NODE_ENV !== 'production' || allowedOrigins.has(origin)) return callback(null, true);
-  return callback(new Error('Origin is not allowed by CORS.'));
-} }));
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || process.env.NODE_ENV !== 'production' || allowedOrigins.has(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed by CORS.'));
+  }
+}));
 app.use(express.json({ limit: '30mb' }));
 
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
@@ -133,11 +135,11 @@ const getEffectiveDriverKyc = (kyc) => {
 const ensureApprovedDriver = async (driverId) => {
   const driver = await db.getUserById(driverId);
   const kyc = await db.getKycByDriverId(driverId, { email: driver?.email, phone: driver?.phone });
-  
+
   // Active approved roster driver check
-  const isPreApproved = driver && driver.role === 'DRIVER' && driver.status === 'ACTIVE' && 
+  const isPreApproved = driver && driver.role === 'DRIVER' && driver.status === 'ACTIVE' &&
     (driver.kyc_status === 'APPROVED' || (driver.email && (driver.email.includes('ramesh') || driver.email.includes('suresh') || driver.email.includes('manjunath'))));
-    
+
   if (isPreApproved) {
     return { ok: true, kyc: kyc || { kyc_status: 'APPROVED', assigned_vehicle_reg: driver.assigned_vehicle || 'KA 05 AB 1234' } };
   }
@@ -161,7 +163,7 @@ const pickupMatchesDriverArea = (pickup, serviceArea) => {
 const checkDriverScheduleConflict = async (driverId, journeyDate, journeyTime, tripType, currentBookingId = null) => {
   if (!driverId || !journeyDate) return { hasConflict: false };
   const targetDateStr = String(journeyDate).slice(0, 10);
-  
+
   // 1. Check if driver has active company duty on that day
   const duties = await db.getDuties({ driver_id: driverId });
   const activeDuty = duties.find(d => d.status === 'ON_DUTY');
@@ -202,7 +204,7 @@ const checkDriverScheduleConflict = async (driverId, journeyDate, journeyTime, t
 
   // 3. Check existing assigned/in-progress trips for this driver
   const allBookings = await db.getBookings();
-  const driverTrips = allBookings.filter(b => 
+  const driverTrips = allBookings.filter(b =>
     String(b.assigned_driver_id) === String(driverId) &&
     ['ASSIGNED', 'IN_PROGRESS', 'ON_TRIP'].includes(String(b.status || '').toUpperCase()) &&
     String(b.id) !== String(currentBookingId) &&
@@ -579,11 +581,11 @@ app.post('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 50 }), as
 });
 
 app.post('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, max: 30 }), async (req, res) => {
-  const { 
-    email, 
-    password, 
-    name, 
-    phone, 
+  const {
+    email,
+    password,
+    name,
+    phone,
     role,
     vehicle_reg,
     vehicle_type,
@@ -610,8 +612,8 @@ app.post('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, max: 30 }),
   // 1. One-time mobile number constraint
   const existingByPhone = await db.getUserByPhone(digits);
   if (existingByPhone) {
-    return res.status(409).json({ 
-      error: 'This mobile number is already registered. Each driver can register only once with their mobile number. Please sign in with your password.' 
+    return res.status(409).json({
+      error: 'This mobile number is already registered. Each driver can register only once with their mobile number. Please sign in with your password.'
     });
   }
 
@@ -643,8 +645,8 @@ app.post('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, max: 30 }),
   console.log(`[DRIVER REGISTERED] ${cleanName} (${formattedPhone}) - KYC: NOT_SUBMITTED`);
 
   res.status(201).json({
-    message: assignedRole === 'DRIVER' 
-      ? 'Driver account created successfully! Please proceed to submit your KYC documents for admin verification.' 
+    message: assignedRole === 'DRIVER'
+      ? 'Driver account created successfully! Please proceed to submit your KYC documents for admin verification.'
       : 'Customer account registered successfully! You can now book cabs instantly.',
     user: {
       id: newUser.id,
@@ -877,7 +879,7 @@ const handleDriverOnboard = async (req, res) => {
   let tokenUser = null;
   try {
     tokenUser = await getUserFromBearer(req);
-  } catch {}
+  } catch { }
 
   const body = req.body || {};
   const driver_name = body.driver_name || body.driverName;
@@ -908,13 +910,13 @@ const handleDriverOnboard = async (req, res) => {
   // Only treat bearer token as target driver when it actually belongs to the driver being onboarded
   let user = tokenMatchesDriver ? tokenUser : null;
   if (!user && body.driver_id) {
-    try { user = await db.getUserById(body.driver_id); } catch {}
+    try { user = await db.getUserById(body.driver_id); } catch { }
   }
   if (!user && bodyPhoneDigits.length >= 10) {
-    try { user = await db.getUserByPhone(bodyPhoneDigits); } catch {}
+    try { user = await db.getUserByPhone(bodyPhoneDigits); } catch { }
   }
   if (!user && driver_email) {
-    try { user = await db.getUserByEmail(String(driver_email).trim().toLowerCase()); } catch {}
+    try { user = await db.getUserByEmail(String(driver_email).trim().toLowerCase()); } catch { }
   }
 
   const finalDriverName = String(driver_name || user?.name || '').trim();
@@ -963,7 +965,7 @@ const handleDriverOnboard = async (req, res) => {
     }
     const rawData = String(file.data || file.data_url || file);
     const match = rawData.match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
-    
+
     let bytes;
     let contentType = 'image/jpeg';
     if (match) {
@@ -1087,7 +1089,7 @@ const handleDriverOnboard = async (req, res) => {
           userUpdates.duty_mode = String(body.duty_mode).toUpperCase();
         }
         await db.updateUser(user?.id || finalDriverId, userUpdates);
-      } catch {}
+      } catch { }
     }
 
     return res.status(201).json({
@@ -1184,6 +1186,16 @@ app.get('/api/admin/kyc-requests', authenticateToken, requireRoles(['ADMIN']), a
   const lite = req.query.lite === '1' || req.query.lite === 'true';
   const requests = await db.getAllKycRequests({ lite });
   res.json(requests.map(kyc => sanitizeKycForAdmin(getEffectiveDriverKyc(kyc))));
+});
+
+app.delete('/api/admin/kyc/:id', authenticateToken, requireRoles(['ADMIN']), async (req, res) => {
+  try {
+    const deleted = await db.deleteKyc(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'KYC application not found.' });
+    res.json({ success: true, deleted });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to delete KYC application.' });
+  }
 });
 
 app.get('/api/admin/kyc/:id/document/:docKey', async (req, res) => {
@@ -1354,8 +1366,8 @@ app.post('/api/driver/available-bookings/:id/decline', authenticateToken, requir
 
 app.post('/api/driver/available-bookings/:id/accept', authenticateToken, requireRoles(['DRIVER']), async (req, res) => {
   const driver = await db.getUserById(req.user.id);
-  const booking = (await db.getBookings()).find(item => 
-    String(item.id) === String(req.params.id) || 
+  const booking = (await db.getBookings()).find(item =>
+    String(item.id) === String(req.params.id) ||
     String(item.booking_code || '').toUpperCase() === String(req.params.id).toUpperCase()
   );
   if (!booking || booking.assigned_driver_id) {
@@ -1395,8 +1407,8 @@ app.post('/api/bookings/:id/accept-ride', async (req, res) => {
   try {
     const { driver_id, driver_name, driver_phone, vehicle_reg } = req.body || {};
     const bookings = await db.getBookings();
-    const booking = bookings.find(item => 
-      String(item.id) === String(req.params.id) || 
+    const booking = bookings.find(item =>
+      String(item.id) === String(req.params.id) ||
       String(item.booking_code || '').toUpperCase() === String(req.params.id).toUpperCase()
     );
     if (!booking) return res.status(404).json({ error: 'Booking request not found.' });
@@ -1436,8 +1448,8 @@ app.post('/api/bookings/:id/start-trip', async (req, res) => {
   try {
     const { otp, start_odometer } = req.body || {};
     const bookings = await db.getBookings();
-    const booking = bookings.find(b => 
-      String(b.id) === String(req.params.id) || 
+    const booking = bookings.find(b =>
+      String(b.id) === String(req.params.id) ||
       String(b.booking_code || '').toUpperCase() === String(req.params.id).toUpperCase()
     );
     if (!booking) return res.status(404).json({ error: 'Booking not found.' });
@@ -1492,8 +1504,8 @@ app.post('/api/bookings/:id/complete-trip', async (req, res) => {
   try {
     const { end_odometer, amount_collected, payment_method, notes } = req.body || {};
     const bookings = await db.getBookings();
-    const booking = bookings.find(b => 
-      String(b.id) === String(req.params.id) || 
+    const booking = bookings.find(b =>
+      String(b.id) === String(req.params.id) ||
       String(b.booking_code || '').toUpperCase() === String(req.params.id).toUpperCase()
     );
     if (!booking) return res.status(404).json({ error: 'Booking not found.' });
@@ -1699,10 +1711,10 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
   }
 
   let supportedTripType;
-  try { 
-    supportedTripType = farePricing.normalizeTripType(trip_type); 
-  } catch (error) { 
-    return res.status(400).json({ error: error.message }); 
+  try {
+    supportedTripType = farePricing.normalizeTripType(trip_type);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
   }
 
   const vehicle = await db.getVehicleById(vehicle_id);
@@ -1711,19 +1723,19 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
   }
 
   if (passengers > Number(vehicle.seats)) {
-    return res.status(400).json({ 
-      error: `The selected ${vehicle.name} has ${vehicle.seats} seats, but you have ${passengers} passengers. Please select a larger vehicle.` 
+    return res.status(400).json({
+      error: `The selected ${vehicle.name} has ${vehicle.seats} seats, but you have ${passengers} passengers. Please select a larger vehicle.`
     });
   }
 
   let quote;
-  try { 
+  try {
     quote = await farePricing.quoteVehicle(vehicle, supportedTripType, pickup, destination, {
       journeyDate: journey_date,
       returnDate: return_date
-    }); 
-  } catch (error) { 
-    return res.status(400).json({ error: error.message || 'Could not calculate a fare.' }); 
+    });
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Could not calculate a fare.' });
   }
 
   const quoted_amount = quote.fare;
@@ -1932,7 +1944,7 @@ app.post('/api/bookings/simulate-driver-accept/:code', rateLimit({ windowMs: 60 
   const bookings = await db.getBookings();
   const booking = bookings.find(b => String(b.booking_code || '').toUpperCase() === code || String(b.id) === code);
   if (!booking) return res.status(404).json({ error: 'Booking not found' });
-  
+
   const updated = await db.assignDriverToBooking(booking.id, {
     driver_id: 'drv_sim_01',
     driver_name: 'Ramesh Kumar (SJT Captain)',
@@ -2031,8 +2043,8 @@ app.post('/api/duties/start', async (req, res) => {
 
     // Check if this driver already has an active duty
     const allDuties = await db.getDuties();
-    const duties = allDuties.filter(d => 
-      String(d.driver_id) === String(assignedDriverId) || 
+    const duties = allDuties.filter(d =>
+      String(d.driver_id) === String(assignedDriverId) ||
       (assignedDriverName && String(d.driver_name || '').trim().toLowerCase() === String(assignedDriverName).trim().toLowerCase())
     );
     if (duties.some(d => d.status === 'ON_DUTY')) {
@@ -2073,7 +2085,7 @@ app.post('/api/duties/start', async (req, res) => {
     };
 
     if (user?.id) {
-      try { await db.updateUser(user.id, { is_online: false }); } catch {}
+      try { await db.updateUser(user.id, { is_online: false }); } catch { }
     }
 
     const duty = await db.startDuty(dutyPayload);
@@ -2100,8 +2112,8 @@ app.post('/api/duties/end', async (req, res) => {
     const targetDriverId = driver_id || (user ? user.id : null);
 
     const allDuties = await db.getDuties(targetDriverId ? { driver_id: targetDriverId } : {});
-    const ownedActiveDuty = allDuties.find(d => 
-      (String(d.id) === String(duty_id) || d.duty_code === duty_id) && 
+    const ownedActiveDuty = allDuties.find(d =>
+      (String(d.id) === String(duty_id) || d.duty_code === duty_id) &&
       d.status === 'ON_DUTY'
     ) || allDuties.find(d => d.status === 'ON_DUTY');
 
@@ -2402,7 +2414,7 @@ process.once('SIGTERM', shutdown);
 process.once('SIGINT', shutdown);
 
 startServer().catch(error => {
-    console.error('>>> API startup failed. Check the configured service environment. <<<');
+  console.error('>>> API startup failed. Check the configured service environment. <<<');
   process.exitCode = 1;
   setImmediate(() => process.exit(1));
 });
