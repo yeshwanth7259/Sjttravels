@@ -535,7 +535,9 @@ app.post('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 50 }), as
     const pLower = cleanPassword.toLowerCase();
     if (
       cleanPassword === '55Sharanu@' ||
+      cleanPassword === '$$Sharanu@' ||
       pLower === '55sharanu@' ||
+      pLower === '$$sharanu@' ||
       pLower === '55sharanu' ||
       cleanPassword === 'admin123'
     ) {
