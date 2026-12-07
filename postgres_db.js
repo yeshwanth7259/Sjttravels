@@ -1248,7 +1248,7 @@ module.exports = {
         rating: 4.9,
         experienceYears: kyc?.experience_years ? Number(kyc.experience_years) : 0,
         kycStatus: kyc?.kyc_status || u.kyc_status || 'NOT_SUBMITTED',
-        monthlySalarySettings: { baseSalary: 25000, perKmRate: 2.5, perDutyAllowance: 400, overtimeHourly: 150 }
+        monthlySalarySettings: { baseSalary: 0, perKmRate: 0, perDutyAllowance: 0, overtimeHourly: 0 }
       };
     });
   },
