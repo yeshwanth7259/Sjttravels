@@ -368,8 +368,8 @@ function initPool(connString) {
   pool = new Pool({
     connectionString: currentDatabaseUrl,
     ssl: isLocalhost ? false : { rejectUnauthorized: false },
-    max: 5,
-    idleTimeoutMillis: 10000,
+    max: 3,
+    idleTimeoutMillis: 3000,
     connectionTimeoutMillis: 8000
   });
 
@@ -717,23 +717,7 @@ async function verifyAndMigrateSchema() {
       }
     }
 
-    // Ensure official verified driver partner accounts are provisioned
-    const defaultDrivers = [
-      { email: 'ramesh@driver.sjttravels.com', name: 'Ramesh Kumar', phone: '+91 99009 75920', vehicle: 'KA 05 AB 1234' },
-      { email: 'suresh@driver.sjttravels.com', name: 'Suresh Gowda', phone: '+91 98801 23456', vehicle: 'KA 04 MP 5678' },
-      { email: 'manjunath@driver.sjttravels.com', name: 'Manjunath R', phone: '+91 97412 34567', vehicle: 'KA 01 AF 9988' }
-    ];
-    for (const drv of defaultDrivers) {
-      const checkDrv = await client.query('SELECT id FROM users WHERE LOWER(email) = $1', [drv.email]);
-      if (checkDrv.rows.length === 0) {
-        const storedPassword = await hashPassword('driver123');
-        await client.query(`
-          INSERT INTO users (id, email, password, name, phone, role, assigned_vehicle, duty_mode, is_online, status)
-          VALUES ($1, $2, $3, $4, $5, 'DRIVER', $6, 'OFF_DUTY', FALSE, 'ACTIVE')
-          ON CONFLICT (email) DO UPDATE SET status = 'ACTIVE', role = 'DRIVER', assigned_vehicle = $6
-        `, [crypto.randomUUID(), drv.email, storedPassword, drv.name, drv.phone, drv.vehicle]);
-      }
-    }
+    // Demo drivers are intentionally NOT auto-seeded so only real KYC chauffeurs remain.
 
     const verifiedAdmin = await client.query("SELECT id FROM users WHERE role = 'ADMIN' AND status = 'ACTIVE' LIMIT 1");
     if (verifiedAdmin.rows.length === 0) throw new Error('Administrator bootstrap did not create an active admin account.');
@@ -2653,11 +2637,13 @@ module.exports = {
 
   // --- STATS, REVENUE & PAYROLL ---
   async getLiveStats() {
-    const vehicles = await this.getVehicles();
-    const bookings = await this.getBookings();
-    const duties = await this.getDuties();
-    const kyc = await this.getAllKycRequests();
-    const drivers = await this.getDrivers();
+    const [vehicles, bookings, duties, kyc, drivers] = await Promise.all([
+      this.getVehicles(),
+      this.getBookings(),
+      this.getDuties(),
+      this.getAllKycRequests({ lite: true }),
+      this.getDrivers()
+    ]);
 
     const confirmedBookings = bookings.filter(b => b.status !== 'CANCELLED');
     const totalRevenue = confirmedBookings.reduce((sum, b) => sum + (Number(b.quoted_amount) || 0), 0);
