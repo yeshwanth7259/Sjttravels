@@ -543,58 +543,114 @@ function getVehicleRateConfig(vehicle) {
     };
   }
 
-  // 5. Innova Hycross Hybrid Luxury SUV
+  // 5. Premium 6-Seater MPV (Hycross Tier)
   if (/hycross/.test(name)) {
     return {
       vehicleClass: 'HYCROSS',
-      localPackage: 4200, // 8hr/80km
+      carLabel: '6 Seater Premium MPV AC Cab',
+      discountPercent: 32,
+      luggageCarrierFee: 249,
+      localPackage: 4399, // 8hr/80km
       localExtraKm: 22,
       localExtraHr: 350,
-      airportPackage: 3200,
-      outstationPerKm: Number(vehicle.rate_per_km || 22),
-      minKmPerDay: Number(vehicle.min_km_per_day || 300),
-      driverBata: Number(vehicle.driver_allowance_per_day || 600)
+      airportPackage: 2999,
+      outstationOneWayRate: 25.793,
+      outstationOneWayMin: 3450,
+      outstationPerKm: 22.5,
+      postLimitKmRate: 22,
+      minKmPerDay: 300,
+      driverBata: 550
     };
   }
 
-  // 6. Innova Crysta Premium SUV
+  // 6. Executive 7-Seater MPV (Innova Tier)
   if (/innova/.test(name) || seats === 7) {
     return {
       vehicleClass: 'INNOVA',
-      localPackage: 3500, // 8hr/80km
-      localExtraKm: 18,
+      carLabel: '7 Seater Executive MPV AC Cab',
+      discountPercent: 32,
+      luggageCarrierFee: 249,
+      localPackage: 3499, // 8hr/80km
+      localExtraKm: 22,
       localExtraHr: 300,
-      airportPackage: 2499,
-      outstationPerKm: Number(vehicle.rate_per_km || 18),
-      minKmPerDay: Number(vehicle.min_km_per_day || 300),
-      driverBata: Number(vehicle.driver_allowance_per_day || 500)
+      airportPackage: 2399,
+      outstationOneWayRate: 25.51,
+      outstationOneWayMin: 3300,
+      outstationPerKm: 19.5,
+      postLimitKmRate: 22,
+      minKmPerDay: 300,
+      driverBata: 500
     };
   }
 
-  // 7. Ertiga MPV (6 Seater)
+  // 7. 6-Seater MUV / SUV AC Cab (Ertiga Tier)
   if (/ertiga|mpv/.test(name) || seats === 6) {
     return {
       vehicleClass: 'MPV',
-      localPackage: 2800, // 8hr/80km
-      localExtraKm: 16,
+      carLabel: '6 Seater MUV / SUV AC Cab',
+      discountPercent: 23,
+      luggageCarrierFee: 199,
+      localPackage: 2799, // 8hr/80km
+      localExtraKm: 21,
       localExtraHr: 250,
-      airportPackage: 1999,
-      outstationPerKm: Number(vehicle.rate_per_km || 15),
-      minKmPerDay: Number(vehicle.min_km_per_day || 250),
-      driverBata: Number(vehicle.driver_allowance_per_day || 450)
+      airportPackage: 1799,
+      outstationOneWayRate: 19.193,
+      outstationOneWayMin: 2550,
+      outstationPerKm: 16.5,
+      postLimitKmRate: 21,
+      minKmPerDay: 250,
+      driverBata: 450
     };
   }
 
-  // 8. Sedan (Dzire / Etios)
+  // 8. 4-Seater Sedan AC Cab
   return {
     vehicleClass: 'SEDAN',
-    localPackage: 2200, // 8hr/80km
-    localExtraKm: 14,
+    carLabel: '4 Seater Sedan AC Cab',
+    discountPercent: 9,
+    luggageCarrierFee: 149,
+    localPackage: 2199, // 8hr/80km
+    localExtraKm: 18,
     localExtraHr: 200,
-    airportPackage: 1499,
-    outstationPerKm: Number(vehicle.rate_per_km || 13),
-    minKmPerDay: Number(vehicle.min_km_per_day || 250),
-    driverBata: Number(vehicle.driver_allowance_per_day || 400)
+    airportPackage: 1399,
+    outstationOneWayRate: 13.35,
+    outstationOneWayMin: 1850,
+    outstationPerKm: 13.5,
+    postLimitKmRate: 18,
+    minKmPerDay: 250,
+    driverBata: 400
+  };
+}
+
+function enrichMarketTaxes(baseFare, config, tripType, distanceKm, days = 1) {
+  const gstAmount = Math.round(baseFare * 0.05);
+  let tollCharges = 0;
+  if (tripType === 'OUTSTATION') {
+    const perKmToll = config.vehicleClass === 'MPV' ? 3.13 : (config.vehicleClass === 'INNOVA' || config.vehicleClass === 'HYCROSS') ? 2.662 : 2.64;
+    tollCharges = Math.max(180, Math.round(distanceKm * perKmToll));
+  } else if (tripType === 'ROUND_TRIP') {
+    tollCharges = Math.max(250, Math.round(distanceKm * 2.2 * days));
+  } else if (tripType === 'AIRPORT') {
+    tollCharges = config.vehicleClass === 'SEDAN' ? 120 : config.vehicleClass === 'MPV' ? 125 : 135;
+  } else if (tripType === 'LOCAL') {
+    tollCharges = config.vehicleClass === 'SEDAN' ? 60 : config.vehicleClass === 'MPV' ? 75 : 90;
+  } else if (tripType === 'POINT_TO_POINT' && distanceKm > 45) {
+    tollCharges = Math.max(150, Math.round(distanceKm * 2.5));
+  }
+  const chargesAndTaxes = tollCharges + gstAmount;
+  const totalFare = baseFare + chargesAndTaxes;
+  const discountPct = config.discountPercent || 15;
+  const mrpFare = Math.round(baseFare / (1 - discountPct / 100));
+  return {
+    toll_charges: tollCharges,
+    gst_amount: gstAmount,
+    charges_and_taxes: chargesAndTaxes,
+    discount_percent: discountPct,
+    mrp_fare: mrpFare,
+    luggage_carrier_fee: config.luggageCarrierFee || 199,
+    total_inclusive_fare: totalFare,
+    part_pay_amount: Math.round(totalFare * 0.25),
+    full_pay_amount: totalFare
   };
 }
 
@@ -602,29 +658,28 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
   const config = getVehicleRateConfig(vehicle);
   const normalizedType = normalizeTripType(tripType);
 
-  // 0. POINT_TO_POINT (Rapido / City Ride Cab - Point to Point Per KM Drop)
+  // 0. POINT_TO_POINT (City Ride Cab - Point to Point Per KM Drop)
   if (normalizedType === 'POINT_TO_POINT') {
-    // Sedan rate: ₹12/km (exact Rapido/Ola/Uber city drop benchmark requested by user)
     let perKmRate = 12;
-    let minFare = 120;
+    let minFare = 150;
     if (config.vehicleClass === 'SEDAN') {
       perKmRate = 12;
-      minFare = 120;
+      minFare = 150;
     } else if (config.vehicleClass === 'MPV') {
       perKmRate = 15;
-      minFare = 180;
+      minFare = 220;
     } else if (config.vehicleClass === 'INNOVA') {
       perKmRate = 18;
-      minFare = 220;
+      minFare = 280;
     } else if (config.vehicleClass === 'HYCROSS') {
       perKmRate = 22;
-      minFare = 280;
+      minFare = 350;
     } else if (config.vehicleClass === 'TEMPO_12') {
       perKmRate = 24;
-      minFare = 350;
+      minFare = 450;
     } else if (config.vehicleClass === 'TEMPO_17') {
       perKmRate = 28;
-      minFare = 450;
+      minFare = 550;
     } else if (config.vehicleClass === 'MINI_BUS') {
       perKmRate = 34;
       minFare = 800;
@@ -637,24 +692,27 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
     const billableKm = Math.max(1, Math.round(distanceKm));
     const runningFare = Math.max(minFare, Math.round(billableKm * perKmRate));
     const driverAllowance = isOutstationDrop ? config.driverBata : 0;
-    const fare = runningFare + driverAllowance;
+    const baseFare = runningFare + driverAllowance;
+    const tax = enrichMarketTaxes(baseFare, config, 'POINT_TO_POINT', billableKm, 1);
 
     return {
       trip_type: 'POINT_TO_POINT',
+      car_label: config.carLabel || vehicle.name,
       distance_km: distanceKm,
       billable_km: billableKm,
       estimated_days: 1,
-      base_fare: runningFare,
+      base_fare: baseFare,
       running_fare: runningFare,
       airport_fee: 0,
       driver_allowance: driverAllowance,
-      extra_km_rate: perKmRate,
+      extra_km_rate: config.postLimitKmRate || perKmRate,
       extra_hour_rate: 0,
-      tolls_and_parking: isOutstationDrop ? 'Expressway tolls & parking payable at actuals' : 'Tolls & parking (if any) payable at actuals',
-      fare: fare,
+      tolls_and_parking: `Toll & 5% GST included (₹${tax.charges_and_taxes})`,
+      ...tax,
+      fare: tax.total_inclusive_fare,
       rate_note: isOutstationDrop
-        ? `Intercity Outstation Drop: ₹${perKmRate}/km · ${billableKm} km + ₹${driverAllowance} Driver Bata`
-        : `City Cab Point-to-Point: ₹${perKmRate}/km · ${billableKm} km billable · Transparent per-km drop`
+        ? `Intercity Drop: ${billableKm} km • Driver bata + Toll & 5% GST included`
+        : `City Drop: ${billableKm} km @ ₹${perKmRate}/km + 5% GST`
     };
   }
 
@@ -663,26 +721,29 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
     const includedKm = 80;
     const extraKm = Math.max(0, distanceKm - includedKm);
     const extraKmCharge = Math.round(extraKm * config.localExtraKm);
-    const fare = config.localPackage + extraKmCharge;
-
-    const sedanPointToPoint = Math.max(120, Math.round(distanceKm * 12));
+    const baseFare = config.localPackage + extraKmCharge;
+    const tax = enrichMarketTaxes(baseFare, config, 'LOCAL', includedKm, 1);
+    const sedanPointToPoint = Math.max(150, Math.round(distanceKm * 12));
 
     return {
       trip_type: 'LOCAL',
+      car_label: config.carLabel || vehicle.name,
       distance_km: distanceKm,
       billable_km: Math.max(includedKm, Math.round(distanceKm)),
       estimated_days: 1,
-      base_fare: config.localPackage,
+      base_fare: baseFare,
+      running_fare: baseFare,
       airport_fee: 0,
       driver_allowance: 0,
       extra_km_rate: config.localExtraKm,
       extra_hour_rate: config.localExtraHr,
       package_hours: 8,
       package_km: 80,
-      tolls_and_parking: 'Not included; payable at actuals',
-      fare: fare,
+      tolls_and_parking: `Toll, parking allowance & 5% GST included (+₹${tax.charges_and_taxes})`,
+      ...tax,
+      fare: tax.total_inclusive_fare,
       city_drop_fare: sedanPointToPoint,
-      rate_note: `8 hr / 80 km package (₹${config.localPackage}) · Extra ₹${config.localExtraKm}/km · Extra ₹${config.localExtraHr}/hr`
+      rate_note: `8 hr / 80 km included • Post limit: ₹${config.localExtraKm}/km & ₹${config.localExtraHr}/hr`
     };
   }
 
@@ -691,21 +752,25 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
     const includedKm = 40;
     const extraKm = Math.max(0, distanceKm - includedKm);
     const extraKmCharge = Math.round(extraKm * config.localExtraKm);
-    const fare = config.airportPackage + extraKmCharge;
+    const baseFare = config.airportPackage + extraKmCharge;
+    const tax = enrichMarketTaxes(baseFare, config, 'AIRPORT', Math.max(includedKm, distanceKm), 1);
 
     return {
       trip_type: 'AIRPORT',
+      car_label: config.carLabel || vehicle.name,
       distance_km: distanceKm,
       billable_km: Math.max(includedKm, Math.round(distanceKm)),
       estimated_days: 1,
-      base_fare: config.airportPackage,
-      airport_fee: 0,
+      base_fare: baseFare,
+      running_fare: baseFare,
+      airport_fee: tax.toll_charges,
       driver_allowance: 0,
       extra_km_rate: config.localExtraKm,
       extra_hour_rate: config.localExtraHr,
-      tolls_and_parking: 'Airport toll & parking at actuals',
-      fare: fare,
-      rate_note: `Airport Package: ₹${config.airportPackage.toLocaleString('en-IN')} (incl. ${includedKm} km) · Extra ₹${config.localExtraKm}/km`
+      tolls_and_parking: `Expressway toll & 5% GST included (+₹${tax.charges_and_taxes})`,
+      ...tax,
+      fare: tax.total_inclusive_fare,
+      rate_note: `KIA Airport Transfer (${includedKm} km incl.) • Toll & 5% GST included`
     };
   }
 
@@ -720,49 +785,59 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
         days = Math.max(1, diffDays);
       }
     } else {
-      // Estimated days based on 2-way distance
       days = Math.max(1, Math.ceil((distanceKm * 2) / config.minKmPerDay));
     }
 
     const totalRoundTripKm = Math.round(distanceKm * 2 * 10) / 10;
     const minimumBillableKm = config.minKmPerDay * days;
     const billableKm = Math.ceil(Math.max(totalRoundTripKm, minimumBillableKm));
-    const baseFare = Math.round(billableKm * config.outstationPerKm);
     const driverAllowance = config.driverBata * days;
-    const totalFare = baseFare + driverAllowance;
+    const runningFare = Math.round(billableKm * config.outstationPerKm);
+    const baseFare = runningFare + driverAllowance;
+    const tax = enrichMarketTaxes(baseFare, config, 'ROUND_TRIP', distanceKm, days);
 
     return {
       trip_type: 'ROUND_TRIP',
+      car_label: config.carLabel || vehicle.name,
       distance_km: distanceKm,
       billable_km: billableKm,
       estimated_days: days,
       base_fare: baseFare,
+      running_fare: runningFare,
       airport_fee: 0,
       driver_allowance: driverAllowance,
-      tolls_and_parking: 'State permits, tolls & parking at actuals',
-      fare: totalFare,
-      rate_note: `₹${config.outstationPerKm}/km · ${days} Days (${totalRoundTripKm} km 2-way, min ${minimumBillableKm} km) + ₹${driverAllowance} driver bata`
+      extra_km_rate: config.postLimitKmRate || config.outstationPerKm,
+      tolls_and_parking: `Toll, state taxes & 5% GST included (+₹${tax.charges_and_taxes})`,
+      ...tax,
+      fare: tax.total_inclusive_fare,
+      rate_note: `${billableKm} kms included (${days} day${days > 1 ? 's' : ''}) • Driver allowance & 5% GST included`
     };
   }
 
-  // 4. OUTSTATION ONE-WAY
-  const minimumBillableKm = config.minKmPerDay;
-  const billableKm = Math.ceil(Math.max(distanceKm, minimumBillableKm));
-  const baseFare = Math.round(billableKm * config.outstationPerKm);
+  // 4. OUTSTATION ONE-WAY (Market-Calibrated Savaari Rates: km included + Toll/State Tax + 5% GST)
+  const billableKm = Math.max(60, Math.round(distanceKm));
+  const oneWayRate = config.outstationOneWayRate || config.outstationPerKm;
+  const minOneWayBase = config.outstationOneWayMin || 1850;
   const driverAllowance = config.driverBata;
-  const totalFare = baseFare + driverAllowance;
+  const baseFare = Math.max(minOneWayBase, Math.round(billableKm * oneWayRate));
+  const runningFare = Math.max(0, baseFare - driverAllowance);
+  const tax = enrichMarketTaxes(baseFare, config, 'OUTSTATION', billableKm, 1);
 
   return {
     trip_type: 'OUTSTATION',
+    car_label: config.carLabel || vehicle.name,
     distance_km: distanceKm,
     billable_km: billableKm,
     estimated_days: 1,
     base_fare: baseFare,
+    running_fare: runningFare,
     airport_fee: 0,
     driver_allowance: driverAllowance,
-    tolls_and_parking: 'State permits, tolls & parking at actuals',
-    fare: totalFare,
-    rate_note: `₹${config.outstationPerKm}/km · Min ${minimumBillableKm} km/day + ₹${driverAllowance} driver bata`
+    extra_km_rate: config.postLimitKmRate || config.localExtraKm || 18,
+    tolls_and_parking: `Toll, state taxes & 5% GST included (+₹${tax.charges_and_taxes})`,
+    ...tax,
+    fare: tax.total_inclusive_fare,
+    rate_note: `${billableKm} kms included • Post limit: ₹${config.postLimitKmRate || 18}/km • Driver allowance, Toll & 5% GST included`
   };
 }
 

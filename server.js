@@ -1740,7 +1740,35 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
     return res.status(400).json({ error: error.message || 'Could not calculate a fare.' });
   }
 
-  const quoted_amount = quote.fare;
+  const carrierFee = Boolean(req.body.luggage_carrier || req.body.luggageCarrier)
+    ? (Number(quote.luggage_carrier_fee) || (Number(vehicle.seats) <= 4 ? 149 : Number(vehicle.seats) <= 6 ? 199 : 249))
+    : 0;
+  const rawCoupon = String(req.body.coupon_code || req.body.couponCode || '').trim().toUpperCase();
+  const baseTotalWithCarrier = Number(quote.fare || 0) + carrierFee;
+  let couponDiscount = 0;
+  if (rawCoupon === 'SJT5' || rawCoupon === 'SAVE5') couponDiscount = Math.round(baseTotalWithCarrier * 0.05);
+  else if (rawCoupon === 'FIRST100') couponDiscount = Math.min(100, Math.round(baseTotalWithCarrier * 0.2));
+  else if (rawCoupon === 'SJT200' && baseTotalWithCarrier >= 2000) couponDiscount = 200;
+
+  const quoted_amount = Math.max(150, baseTotalWithCarrier - couponDiscount);
+  const paymentModeRaw = String(req.body.payment_mode || req.body.paymentMode || req.body.payment_method || req.body.paymentMethod || 'PART_PAY').toUpperCase();
+  const isFullPay = paymentModeRaw === 'FULL_PAY';
+  const isPartPay = paymentModeRaw === 'PART_PAY' || paymentModeRaw === 'PART_PAY_25';
+  const advance_paid = isFullPay ? quoted_amount : (isPartPay ? Math.round(quoted_amount * 0.25) : 0);
+  const balance_amount = Math.max(0, quoted_amount - advance_paid);
+  const payment_method = isFullPay ? 'FULL_PAY' : (isPartPay ? 'PART_PAY' : 'PAY_DIRECTLY_TO_DRIVER');
+  const payment_status = isFullPay ? 'PAID' : (isPartPay ? 'PARTIAL' : 'PENDING');
+
+  const metaParts = [];
+  if (quote.toll_charges) metaParts.push(`Toll & State Tax Incl: ₹${quote.toll_charges}`);
+  if (quote.gst_amount) metaParts.push(`5% GST Incl: ₹${quote.gst_amount}`);
+  if (carrierFee > 0) metaParts.push(`Luggage Carrier: +₹${carrierFee}`);
+  if (couponDiscount > 0) metaParts.push(`Coupon (${rawCoupon}): -₹${couponDiscount}`);
+  if (req.body.gst_number || req.body.gstNumber) {
+    metaParts.push(`GSTIN: ${String(req.body.gst_number || req.body.gstNumber).trim().toUpperCase()} (${String(req.body.gst_company || req.body.gstCompany || '').trim()})`);
+  }
+  const userNotes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+  const combinedNotes = [...metaParts, userNotes].filter(Boolean).join(' | ').slice(0, 1000);
 
   const input = {
     customer_name,
@@ -1754,18 +1782,19 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
     journey_time,
     passengers,
     vehicle_id: vehicle.id,
-    vehicle_name: vehicle.name,
+    vehicle_name: quote.car_label || vehicle.name,
     vehicle_reg: vehicle.reg_number || null,
     quoted_amount,
-    advance_paid: 0,
-    payment_method: 'PAY_DIRECTLY_TO_DRIVER',
-    payment_status: 'PENDING',
+    advance_paid,
+    balance_amount,
+    payment_method,
+    payment_status,
     status: 'CONFIRMED',
     assigned_driver_id: null,
     assigned_driver_name: null,
     assigned_driver_phone: null,
     start_otp: Math.floor(1000 + Math.random() * 9000).toString(),
-    notes: typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 1000) : ''
+    notes: combinedNotes
   };
 
   const newBooking = await db.createBooking(input);
