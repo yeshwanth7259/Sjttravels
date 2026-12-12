@@ -484,6 +484,7 @@ async function getDistanceAndDuration(pickup, destination, tripType) {
 
 // Vehicle Rate Class Config (Realistic Commercial Karnataka Market Rates matching Tejas Travels)
 function getVehicleRateConfig(vehicle) {
+  const modelIdStr = `${vehicle.name || ''} ${vehicle.id || ''}`.toLowerCase();
   const name = `${vehicle.name || ''} ${vehicle.category || ''} ${vehicle.id || ''}`.toLowerCase();
   const seats = Number(vehicle.seats || 4);
 
@@ -543,8 +544,8 @@ function getVehicleRateConfig(vehicle) {
     };
   }
 
-  // 5. Premium 6-Seater MPV (Hycross Tier)
-  if (/hycross/.test(name)) {
+  // 5. Premium 6-Seater MPV (Hycross Tier) - check name/id only so Innova Crysta category doesn't collide
+  if (/hycross/.test(modelIdStr)) {
     return {
       vehicleClass: 'HYCROSS',
       carLabel: '6 Seater Premium MPV AC Cab',
