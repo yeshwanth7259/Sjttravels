@@ -489,58 +489,82 @@ function getVehicleRateConfig(vehicle) {
   const seats = Number(vehicle.seats || 4);
 
   // 1. Bus (33-50 Seater)
-  if (/bus/.test(name) && seats >= 26) {
+  if (/bus/.test(modelIdStr) && seats >= 26) {
     return {
       vehicleClass: 'BUS',
+      carLabel: '45 Seater Luxury Coach AC',
+      discountPercent: 15,
+      luggageCarrierFee: 499,
       localPackage: 12000, // 8hr/80km
       localExtraKm: 42,
       localExtraHr: 800,
       airportPackage: 9500,
-      outstationPerKm: Number(vehicle.rate_per_km || 42),
-      minKmPerDay: Number(vehicle.min_km_per_day || 400),
-      driverBata: Number(vehicle.driver_allowance_per_day || 1000)
+      outstationOneWayRate: 45,
+      outstationOneWayMin: 8500,
+      outstationPerKm: 42,
+      postLimitKmRate: 42,
+      minKmPerDay: 400,
+      driverBata: 1000
     };
   }
 
   // 2. Mini Bus (25 Seater)
-  if (/mini.?bus/.test(name) || (seats >= 18 && seats <= 25)) {
+  if (/mini.?bus/.test(modelIdStr) || (seats >= 18 && seats <= 25)) {
     return {
       vehicleClass: 'MINI_BUS',
+      carLabel: '25 Seater Mini Bus AC',
+      discountPercent: 15,
+      luggageCarrierFee: 499,
       localPackage: 8500, // 8hr/80km
       localExtraKm: 34,
       localExtraHr: 600,
       airportPackage: 6500,
-      outstationPerKm: Number(vehicle.rate_per_km || 34),
-      minKmPerDay: Number(vehicle.min_km_per_day || 350),
-      driverBata: Number(vehicle.driver_allowance_per_day || 800)
+      outstationOneWayRate: 38,
+      outstationOneWayMin: 6800,
+      outstationPerKm: 34,
+      postLimitKmRate: 34,
+      minKmPerDay: 350,
+      driverBata: 800
     };
   }
 
   // 3. Tempo Traveller 17 Seater
-  if ((/tempo/.test(name) && seats >= 14) || seats === 17) {
+  if ((/tempo/.test(modelIdStr) && seats >= 14) || seats === 17) {
     return {
       vehicleClass: 'TEMPO_17',
+      carLabel: '17 Seater Tempo Traveller AC',
+      discountPercent: 18,
+      luggageCarrierFee: 349,
       localPackage: 6500, // 8hr/80km
       localExtraKm: 28,
       localExtraHr: 500,
       airportPackage: 4500,
-      outstationPerKm: Number(vehicle.rate_per_km || 28),
-      minKmPerDay: Number(vehicle.min_km_per_day || 350),
-      driverBata: Number(vehicle.driver_allowance_per_day || 700)
+      outstationOneWayRate: 32,
+      outstationOneWayMin: 5200,
+      outstationPerKm: 28,
+      postLimitKmRate: 28,
+      minKmPerDay: 350,
+      driverBata: 700
     };
   }
 
   // 4. Tempo Traveller 12 Seater
-  if (/tempo/.test(name) || (seats >= 8 && seats <= 13)) {
+  if (/tempo/.test(modelIdStr) || (seats >= 8 && seats <= 13)) {
     return {
       vehicleClass: 'TEMPO_12',
+      carLabel: '12 Seater Tempo Traveller AC',
+      discountPercent: 18,
+      luggageCarrierFee: 299,
       localPackage: 4500, // 8hr/80km
       localExtraKm: 24,
       localExtraHr: 400,
       airportPackage: 3500,
-      outstationPerKm: Number(vehicle.rate_per_km || 24),
-      minKmPerDay: Number(vehicle.min_km_per_day || 300),
-      driverBata: Number(vehicle.driver_allowance_per_day || 600)
+      outstationOneWayRate: 28,
+      outstationOneWayMin: 4200,
+      outstationPerKm: 24,
+      postLimitKmRate: 24,
+      minKmPerDay: 300,
+      driverBata: 600
     };
   }
 
