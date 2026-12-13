@@ -1,9 +1,11 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
+const Razorpay = require('razorpay');
 const db = require('./postgres_db');
 const privateDocuments = require('./private_document_store');
 const farePricing = require('./fare_pricing');
@@ -87,6 +89,9 @@ const normalizeKycRecord = kyc => {
   const vd = (kyc.vehicle_details && typeof kyc.vehicle_details === 'object') ? kyc.vehicle_details : {};
   const docs = (kyc.documents && typeof kyc.documents === 'object') ? kyc.documents : {};
   const faceDoc = kyc.face_document || docs.passport_photo || null;
+  const dutyMode = kyc.duty_mode || vd.duty_mode || 'COMPANY_DUTY';
+  const defaultFee = String(dutyMode).toUpperCase() === 'REGULAR' || String(dutyMode).toUpperCase() === 'DAILY_TRIPS' ? 499 : 199;
+  const feePaid = Boolean(vd.onboarding_fee_paid || kyc.onboarding_fee_paid);
   return {
     ...vd,
     ...kyc,
@@ -97,9 +102,15 @@ const normalizeKycRecord = kyc => {
     license_doc_url: kyc.license_doc_url || docs.dl?.data || docs.dl?.data_url || null,
     has_face_photo: Boolean(kyc.has_face_photo || kyc.live_face_photo_url || faceDoc?.has_data || faceDoc?.data || faceDoc?.data_url || docs.passport_photo?.has_data || docs.passport_photo?.data || docs.passport_photo?.storage_key),
     has_license_doc: Boolean(kyc.has_license_doc || kyc.license_doc_url || docs.dl?.has_data || docs.dl?.data || docs.dl?.data_url || docs.dl?.storage_key),
-    duty_mode: kyc.duty_mode || vd.duty_mode || null,
+    duty_mode: dutyMode,
     vehicle_model: kyc.vehicle_model || vd.vehicle_model || vd.make_model || '',
-    seating_capacity: kyc.seating_capacity || vd.seating_capacity || vd.seats || ''
+    seating_capacity: kyc.seating_capacity || vd.seating_capacity || vd.seats || '',
+    onboarding_fee_paid: feePaid,
+    onboarding_fee_status: feePaid ? 'PAID' : (vd.onboarding_fee_status || 'PENDING'),
+    onboarding_fee_amount: Number(vd.onboarding_fee_amount || kyc.onboarding_fee_amount || defaultFee),
+    razorpay_order_id: vd.razorpay_order_id || kyc.razorpay_order_id || null,
+    razorpay_payment_id: vd.razorpay_payment_id || kyc.razorpay_payment_id || null,
+    onboarding_fee_paid_at: vd.onboarding_fee_paid_at || kyc.onboarding_fee_paid_at || null
   };
 };
 const sanitizeKycForAdmin = kyc => {
@@ -1129,8 +1140,10 @@ app.get('/api/driver/kyc-lookup', async (req, res) => {
     );
   });
   if (!matched) return res.status(404).json({ error: 'No KYC application found for this mobile number or email.' });
+  const normalizedMatched = normalizeKycRecord(matched);
   res.json({
     id: matched.id,
+    driver_id: matched.driver_id,
     driver_name: matched.driver_name,
     driver_phone: matched.driver_phone,
     driver_email: matched.driver_email,
@@ -1141,7 +1154,13 @@ app.get('/api/driver/kyc-lookup', async (req, res) => {
     rejection_reason: matched.rejection_reason,
     submitted_at: matched.submitted_at,
     verified_at: matched.verified_at,
-    duty_mode: matched.vehicle_details?.duty_mode || null
+    duty_mode: normalizedMatched.duty_mode || null,
+    onboarding_fee_paid: normalizedMatched.onboarding_fee_paid,
+    onboarding_fee_status: normalizedMatched.onboarding_fee_status,
+    onboarding_fee_amount: normalizedMatched.onboarding_fee_amount,
+    razorpay_order_id: normalizedMatched.razorpay_order_id,
+    razorpay_payment_id: normalizedMatched.razorpay_payment_id,
+    onboarding_fee_paid_at: normalizedMatched.onboarding_fee_paid_at
   });
 });
 
@@ -2415,6 +2434,129 @@ app.post('/api/support/tickets', rateLimit({ windowMs: 60 * 1000, max: 30 }), as
     console.error('support ticket error:', err);
     res.status(500).json({ error: 'Could not submit support request right now.' });
   }
+});
+
+// =========================================================================
+// RAZORPAY STANDARD CHECKOUT: CREATE ORDER & VERIFY SIGNATURE
+// =========================================================================
+function getDriverOnboardingAmountPaise(dutyMode) {
+  const mode = String(dutyMode || '').toUpperCase();
+  return (mode === 'REGULAR' || mode === 'DAILY_TRIPS') ? 49900 : 19900;
+}
+
+app.post('/api/create-order', rateLimit({ windowMs: 15 * 60 * 1000, max: 60 }), async (req, res) => {
+  const keyId = process.env.RAZORPAY_KEY_ID || '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  if (!keyId || !keySecret) {
+    return res.status(401).json({ error: 'Razorpay credentials are not configured on the server.' });
+  }
+
+  try {
+    const body = req.body || {};
+    const purpose = String(body.purpose || '').toUpperCase();
+    const dutyMode = body.duty_mode ? String(body.duty_mode).toUpperCase() : '';
+    let amountPaise = body.amount !== undefined && body.amount !== null ? Math.round(Number(body.amount)) : 0;
+    if (!amountPaise && (purpose === 'DRIVER_ONBOARDING' || dutyMode)) {
+      amountPaise = getDriverOnboardingAmountPaise(dutyMode);
+    }
+    if (purpose === 'DRIVER_ONBOARDING' && dutyMode) {
+      amountPaise = getDriverOnboardingAmountPaise(dutyMode);
+    }
+    if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+      return res.status(400).json({ error: 'Invalid order amount. Minimum amount is 100 paise (INR 1).' });
+    }
+
+    const currency = String(body.currency || 'INR').trim().toUpperCase() || 'INR';
+    const receipt = String(body.receipt || `sjt_${Date.now()}`).slice(0, 40);
+    const notes = (body.notes && typeof body.notes === 'object') ? body.notes : {};
+    if (purpose) notes.purpose = purpose;
+    if (dutyMode) notes.duty_mode = dutyMode;
+
+    const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+    const order = await razorpay.orders.create({
+      amount: amountPaise,
+      currency,
+      receipt,
+      notes
+    });
+
+    return res.status(200).json({
+      order_id: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      receipt: order.receipt,
+      key_id: keyId
+    });
+  } catch (err) {
+    const status = Number(err?.statusCode || err?.status) || 500;
+    if (status === 401 || status === 403) {
+      return res.status(401).json({ error: err?.error?.description || err?.message || 'Razorpay authentication failed.' });
+    }
+    console.error('[RAZORPAY CREATE ORDER ERROR]', err?.error || err?.message || err);
+    return res.status(500).json({ error: err?.error?.description || err?.message || 'Failed to create Razorpay order.' });
+  }
+});
+
+app.post('/api/verify-payment', rateLimit({ windowMs: 15 * 60 * 1000, max: 60 }), async (req, res) => {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  if (!keySecret) {
+    return res.status(401).json({ error: 'Razorpay credentials are not configured on the server.' });
+  }
+
+  const body = req.body || {};
+  const razorpay_order_id = String(body.razorpay_order_id || '').trim();
+  const razorpay_payment_id = String(body.razorpay_payment_id || '').trim();
+  const razorpay_signature = String(body.razorpay_signature || '').trim();
+
+  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    return res.status(400).json({
+      verified: false,
+      error: 'Missing required fields: razorpay_order_id, razorpay_payment_id, razorpay_signature.'
+    });
+  }
+
+  const expectedSignature = crypto
+    .createHmac('sha256', keySecret)
+    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+  const providedBuf = Buffer.from(razorpay_signature, 'utf8');
+  const isValidSignature = expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+  if (!isValidSignature) {
+    return res.status(400).json({
+      verified: false,
+      error: 'Payment signature verification failed. Payment not marked as paid.'
+    });
+  }
+
+  let updatedKyc = null;
+  if (body.kyc_id || body.driver_id || body.driver_phone || body.driver_email || body.purpose === 'DRIVER_ONBOARDING') {
+    try {
+      updatedKyc = await db.updateKycOnboardingFee({
+        kyc_id: body.kyc_id,
+        driver_id: body.driver_id,
+        driver_email: body.driver_email,
+        driver_phone: body.driver_phone,
+        duty_mode: body.duty_mode,
+        amount_rupees: body.amount_rupees,
+        razorpay_order_id,
+        razorpay_payment_id
+      });
+    } catch (err) {
+      console.warn('[RAZORPAY KYC UPDATE WARNING]', err?.message || err);
+    }
+  }
+
+  return res.status(200).json({
+    success: true,
+    verified: true,
+    message: 'Payment signature verified successfully.',
+    razorpay_order_id,
+    razorpay_payment_id,
+    kyc: updatedKyc ? sanitizeKycForDriver(updatedKyc) : null
+  });
 });
 
 app.use((error, req, res, next) => {

@@ -1708,6 +1708,67 @@ module.exports = {
     return localStore.driver_kyc.find(k => String(k.id) === String(kycId) || String(k.driver_id) === String(kycId)) || null;
   },
 
+  async updateKycOnboardingFee({ kyc_id, driver_id, driver_email, driver_phone, duty_mode, amount_rupees, razorpay_order_id, razorpay_payment_id }) {
+    const phoneDigits = String(driver_phone || '').replace(/\D/g, '').slice(-10);
+    const cleanEmail = String(driver_email || '').trim().toLowerCase();
+    const cleanKycId = String(kyc_id || '').trim();
+    const cleanDriverId = String(driver_id || '').trim();
+    const paidAt = new Date().toISOString();
+    const normalizedMode = String(duty_mode || '').toUpperCase() === 'REGULAR' || String(duty_mode || '').toUpperCase() === 'DAILY_TRIPS'
+      ? 'REGULAR'
+      : 'COMPANY_DUTY';
+    const feeAmount = Number(amount_rupees) > 0 ? Number(amount_rupees) : (normalizedMode === 'REGULAR' ? 499 : 199);
+
+    const buildFeeFields = (oldVd = {}) => ({
+      ...oldVd,
+      duty_mode: oldVd.duty_mode || normalizedMode,
+      onboarding_fee_paid: true,
+      onboarding_fee_status: 'PAID',
+      onboarding_fee_amount: feeAmount,
+      onboarding_fee_duty_mode: normalizedMode,
+      razorpay_order_id: String(razorpay_order_id || ''),
+      razorpay_payment_id: String(razorpay_payment_id || ''),
+      razorpay_signature_verified: true,
+      onboarding_fee_paid_at: paidAt
+    });
+
+    if (isConnected && pool) {
+      const existing = await pool.query(
+        `SELECT * FROM driver_kyc
+         WHERE ($1 <> '' AND (id::text = $1 OR driver_id::text = $1))
+            OR ($2 <> '' AND driver_id::text = $2)
+            OR ($3 <> '' AND LOWER(driver_email) = $3)
+            OR ($4 <> '' AND REGEXP_REPLACE(COALESCE(driver_phone, ''), '\\D', '', 'g') LIKE '%' || $4)
+         ORDER BY submitted_at DESC LIMIT 1`,
+        [cleanKycId, cleanDriverId, cleanEmail, phoneDigits]
+      );
+      if (!existing.rows[0]) return null;
+      const row = existing.rows[0];
+      const nextVd = buildFeeFields(row.vehicle_details && typeof row.vehicle_details === 'object' ? row.vehicle_details : {});
+      const upd = await pool.query(
+        'UPDATE driver_kyc SET vehicle_details = $1::jsonb WHERE id = $2 RETURNING *',
+        [JSON.stringify(nextVd), row.id]
+      );
+      return upd.rows[0] || null;
+    }
+
+    const idx = localStore.driver_kyc.findIndex(k => {
+      const kDigits = String(k.driver_phone || '').replace(/\D/g, '').slice(-10);
+      return (
+        (cleanKycId && (String(k.id) === cleanKycId || String(k.driver_id) === cleanKycId)) ||
+        (cleanDriverId && String(k.driver_id) === cleanDriverId) ||
+        (cleanEmail && String(k.driver_email || '').toLowerCase() === cleanEmail) ||
+        (phoneDigits.length >= 10 && kDigits === phoneDigits)
+      );
+    });
+    if (idx === -1) return null;
+    const oldRow = localStore.driver_kyc[idx];
+    const nextVd = buildFeeFields(oldRow.vehicle_details || {});
+    localStore.driver_kyc[idx] = { ...oldRow, vehicle_details: nextVd };
+    saveStore();
+    return localStore.driver_kyc[idx];
+  },
+
   async deleteKyc(kycId) {
     if (isConnected && pool) {
       const result = await pool.query('DELETE FROM driver_kyc WHERE id::text = $1 OR driver_id::text = $1 RETURNING id, driver_name', [String(kycId)]);
