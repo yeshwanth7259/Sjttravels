@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
 const Razorpay = require('razorpay');
+const nodemailer = require('nodemailer');
 const db = require('./postgres_db');
 const privateDocuments = require('./private_document_store');
 const farePricing = require('./fare_pricing');
@@ -1773,10 +1774,11 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
   const paymentModeRaw = String(req.body.payment_mode || req.body.paymentMode || req.body.payment_method || req.body.paymentMethod || 'PART_PAY').toUpperCase();
   const isFullPay = paymentModeRaw === 'FULL_PAY';
   const isPartPay = paymentModeRaw === 'PART_PAY' || paymentModeRaw === 'PART_PAY_25';
-  const advance_paid = isFullPay ? quoted_amount : (isPartPay ? Math.round(quoted_amount * 0.25) : 0);
+  const deferPaymentUntilDriverAccept = Boolean(req.body.deferred_until_driver_accept || String(req.body.payment_status || '').toUpperCase() === 'AWAITING_DRIVER');
+  const advance_paid = deferPaymentUntilDriverAccept ? 0 : (isFullPay ? quoted_amount : (isPartPay ? Math.round(quoted_amount * 0.25) : 0));
   const balance_amount = Math.max(0, quoted_amount - advance_paid);
   const payment_method = isFullPay ? 'FULL_PAY' : (isPartPay ? 'PART_PAY' : 'PAY_DIRECTLY_TO_DRIVER');
-  const payment_status = isFullPay ? 'PAID' : (isPartPay ? 'PARTIAL' : 'PENDING');
+  const payment_status = deferPaymentUntilDriverAccept ? 'AWAITING_DRIVER' : (isFullPay ? 'PAID' : (isPartPay ? 'PARTIAL' : 'PENDING'));
 
   const metaParts = [];
   if (quote.toll_charges) metaParts.push(`Toll & State Tax Incl: ₹${quote.toll_charges}`);
@@ -2549,14 +2551,202 @@ app.post('/api/verify-payment', rateLimit({ windowMs: 15 * 60 * 1000, max: 60 })
     }
   }
 
+  let updatedBooking = null;
+  if (body.booking_code || body.booking_id || String(body.purpose || '').toUpperCase() === 'BOOKING_PAYMENT') {
+    try {
+      const targetKey = String(body.booking_code || body.booking_id || '').replace(/^#/, '').trim();
+      const allBookings = await db.getBookings();
+      const found = allBookings.find(
+        b => String(b.booking_code || '').toUpperCase() === targetKey.toUpperCase() || String(b.id) === targetKey
+      );
+      if (found) {
+        const quoted = Number(found.quoted_amount || 0);
+        const mode = String(body.payment_mode || found.payment_method || 'PART_PAY').toUpperCase();
+        const isFull = mode === 'FULL_PAY';
+        const paidNow = Number(body.amount_rupees) > 0
+          ? Number(body.amount_rupees)
+          : (isFull ? quoted : Math.round(quoted * 0.25));
+        const newAdvance = Math.min(quoted, Number(found.advance_paid || 0) + paidNow);
+        const newBalance = Math.max(0, quoted - newAdvance);
+        const newPayStatus = newBalance <= 0 ? 'PAID' : 'PARTIAL';
+        const existingNotes = String(found.notes || '');
+        const payNote = `Razorpay Paid: ₹${paidNow} (${razorpay_payment_id})`;
+        updatedBooking = await db.updateBooking(found.id, {
+          advance_paid: newAdvance,
+          balance_amount: newBalance,
+          payment_method: isFull || newBalance <= 0 ? 'FULL_PAY' : 'PART_PAY',
+          payment_status: newPayStatus,
+          notes: existingNotes.includes(razorpay_payment_id) ? existingNotes : `${existingNotes ? existingNotes + ' | ' : ''}${payNote}`.slice(0, 1000)
+        });
+      }
+    } catch (err) {
+      console.warn('[RAZORPAY BOOKING UPDATE WARNING]', err?.message || err);
+    }
+  }
+
   return res.status(200).json({
     success: true,
     verified: true,
     message: 'Payment signature verified successfully.',
     razorpay_order_id,
     razorpay_payment_id,
-    kyc: updatedKyc ? sanitizeKycForDriver(updatedKyc) : null
+    kyc: updatedKyc ? sanitizeKycForDriver(updatedKyc) : null,
+    booking: updatedBooking || null
   });
+});
+
+function buildBookingPaymentEmailHtml({ booking, payUrl, payableAmount, paymentModeLabel, trigger }) {
+  const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const code = esc(booking.booking_code || booking.id);
+  const name = esc(booking.customer_name || 'Valued Passenger');
+  const pickup = esc(booking.pickup);
+  const destination = esc(booking.destination);
+  const vehicle = esc(booking.vehicle_name || 'SJT Commercial Cab');
+  const dateStr = esc(booking.journey_date || '');
+  const timeStr = esc(booking.journey_time || '');
+  const totalFare = Number(booking.quoted_amount || 0).toLocaleString('en-IN');
+  const driverText = booking.assigned_driver_name
+    ? `${esc(booking.assigned_driver_name)} (${esc(booking.vehicle_reg || 'Cab Assigned')})`
+    : 'Awaiting Captain Acceptance';
+  const headline = trigger === 'DRIVER_ACCEPTED'
+    ? 'Your SJT Captain Has Accepted — Complete Payment to Confirm Dispatch'
+    : 'Complete Your Pending SJT Travels Cab Booking Payment';
+
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:0;background:#F1F5F9;font-family:'Segoe UI',Arial,sans-serif;color:#0F172A;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #CBD5E1;box-shadow:0 8px 24px rgba(15,23,42,0.08);">
+        <tr>
+          <td style="background:linear-gradient(135deg,#071B49,#0284C7);padding:24px 28px;color:#FFFFFF;">
+            <div style="font-size:12px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#BAE6FD;">SHARANAJYOTI TOURS &amp; TRAVELS PVT. LTD.</div>
+            <h1 style="margin:8px 0 4px;font-size:21px;font-weight:800;">${headline}</h1>
+            <div style="font-size:13px;color:#E0F2FE;">Booking Reference: <strong>#${code}</strong></div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:24px 28px;">
+            <p style="margin:0 0 14px;font-size:14px;line-height:1.5;">Hello <strong>${name}</strong>,</p>
+            <p style="margin:0 0 18px;font-size:13px;color:#475569;line-height:1.6;">
+              Your cab reservation details are saved with SJT Travels. Use the secure Razorpay payment button below anytime to pay via <strong>UPI, Card, or NetBanking</strong> (Part Pay 25% or Full Pay 100%).
+            </p>
+            <table width="100%" cellpadding="8" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;font-size:13px;margin-bottom:20px;">
+              <tr><td style="color:#64748B;width:36%;">Route</td><td><strong>${pickup} → ${destination}</strong></td></tr>
+              <tr><td style="color:#64748B;">Pickup Schedule</td><td><strong>${dateStr} at ${timeStr}</strong></td></tr>
+              <tr><td style="color:#64748B;">Vehicle Class</td><td><strong>${vehicle}</strong></td></tr>
+              <tr><td style="color:#64748B;">Captain Status</td><td><strong>${driverText}</strong></td></tr>
+              <tr><td style="color:#64748B;">Total Inclusive Fare</td><td><strong>₹${totalFare} (Toll, State Tax &amp; 5% GST Incl.)</strong></td></tr>
+              <tr><td style="color:#64748B;">Payable Online (${esc(paymentModeLabel)})</td><td style="color:#0284C7;font-size:16px;"><strong>₹${Number(payableAmount || 0).toLocaleString('en-IN')}</strong></td></tr>
+            </table>
+            <div style="text-align:center;margin:24px 0;">
+              <a href="${esc(payUrl)}" style="display:inline-block;background:#F97316;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:15px;padding:14px 28px;border-radius:12px;">
+                Pay ₹${Number(payableAmount || 0).toLocaleString('en-IN')} Securely Now →
+              </a>
+            </div>
+            <p style="margin:0;font-size:11px;color:#64748B;text-align:center;">
+              24x7 Dispatch Support: +91 99009 75920 • Free cancellation up to 1 hour before departure
+            </p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+app.post('/api/bookings/send-payment-email', rateLimit({ windowMs: 15 * 60 * 1000, max: 40 }), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const bookingCode = String(body.booking_code || body.bookingCode || '').replace(/^#/, '').trim();
+    if (!bookingCode) {
+      return res.status(400).json({ error: 'booking_code is required.' });
+    }
+    const bookings = await db.getBookings();
+    const booking = bookings.find(b => String(b.booking_code || '').toUpperCase() === bookingCode.toUpperCase() || String(b.id) === bookingCode);
+    if (!booking) {
+      return res.status(404).json({ error: 'Booking not found.' });
+    }
+
+    const toEmail = String(body.customer_email || booking.customer_email || '').trim();
+    const originUrl = String(body.origin_url || 'https://www.sjttravels.com').replace(/\/$/, '');
+    const payUrl = `${originUrl}/?pay_booking=${encodeURIComponent(booking.booking_code || bookingCode)}`;
+    const mode = String(body.payment_mode || booking.payment_method || 'PART_PAY').toUpperCase();
+    const quoted = Number(booking.quoted_amount || 0);
+    const remaining = Math.max(0, quoted - Number(booking.advance_paid || 0));
+    const payableAmount = mode === 'FULL_PAY' ? remaining : Math.min(remaining || quoted, Math.round(quoted * 0.25));
+    const paymentModeLabel = mode === 'FULL_PAY' ? 'Full Pay 100%' : 'Part Pay 25%';
+    const trigger = String(body.trigger || 'PAYMENT_INTERRUPTED').toUpperCase();
+    const subject = trigger === 'DRIVER_ACCEPTED'
+      ? `SJT Travels: Captain Assigned for #${booking.booking_code} — Complete ₹${payableAmount} Payment`
+      : `Complete Your SJT Travels Cab Booking #${booking.booking_code} (₹${payableAmount})`;
+    const html = buildBookingPaymentEmailHtml({ booking, payUrl, payableAmount, paymentModeLabel, trigger });
+
+    if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      return res.status(200).json({
+        sent: false,
+        configured: Boolean((process.env.SMTP_USER && process.env.SMTP_PASS) || process.env.RESEND_API_KEY),
+        pay_url: payUrl,
+        subject,
+        html_preview: html,
+        message: 'No valid passenger email on booking — share the direct payment link.'
+      });
+    }
+
+    if (process.env.RESEND_API_KEY) {
+      const resendRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: process.env.SMTP_FROM || 'SJT Travels <bookings@sjttravels.com>',
+          to: [toEmail],
+          subject,
+          html
+        })
+      });
+      const resendJson = await resendRes.json().catch(() => ({}));
+      if (resendRes.ok) {
+        return res.status(200).json({ sent: true, provider: 'resend', email: toEmail, pay_url: payUrl, id: resendJson.id });
+      }
+      return res.status(200).json({ sent: false, configured: true, pay_url: payUrl, error: resendJson.message || 'Resend delivery failed', html_preview: html });
+    }
+
+    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || 'smtp.gmail.com',
+        port: Number(process.env.SMTP_PORT || 465),
+        secure: Number(process.env.SMTP_PORT || 465) === 465,
+        auth: {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS
+        }
+      });
+      await transporter.sendMail({
+        from: process.env.SMTP_FROM || `"SJT Tours & Travels" <${process.env.SMTP_USER}>`,
+        to: toEmail,
+        subject,
+        html
+      });
+      return res.status(200).json({ sent: true, provider: 'smtp', email: toEmail, pay_url: payUrl });
+    }
+
+    return res.status(200).json({
+      sent: false,
+      configured: false,
+      email: toEmail,
+      pay_url: payUrl,
+      subject,
+      html_preview: html,
+      message: 'SMTP credentials not configured on server; direct Razorpay payment link ready.'
+    });
+  } catch (err) {
+    console.error('[SEND PAYMENT EMAIL ERROR]', err);
+    return res.status(500).json({ error: err.message || 'Could not process payment email.' });
+  }
 });
 
 app.use((error, req, res, next) => {
