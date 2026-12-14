@@ -1547,11 +1547,43 @@ app.post('/api/bookings/:id/complete-trip', async (req, res) => {
       });
     }
 
-    const collected = Number(amount_collected !== undefined ? amount_collected : (booking.quoted_amount || 0));
-    const payMode = ['CASH', 'UPI'].includes(String(payment_method || '').toUpperCase()) ? String(payment_method).toUpperCase() : 'CASH';
+    const rawPayMethod = String(payment_method || '').toUpperCase();
+    const isDeferredOnline = ['RAZORPAY', 'ONLINE', 'CUSTOMER_ONLINE', 'PENDING_ONLINE'].includes(rawPayMethod);
     const startKm = Number(booking.start_odometer || 0);
     const endKm = Number(end_odometer || 0);
     const actualKm = endKm > startKm ? (endKm - startKm) : 19;
+
+    if (isDeferredOnline) {
+      const quoted = Number(booking.quoted_amount || 0);
+      const alreadyPaid = Number(booking.advance_paid || 0);
+      const remainingDue = Math.max(0, quoted - alreadyPaid);
+      const updated = await db.updateBooking(booking.id, {
+        status: 'COMPLETED',
+        payment_status: remainingDue <= 0 ? 'PAID' : 'PENDING',
+        payment_method: 'FULL_PAY',
+        advance_paid: alreadyPaid,
+        balance_amount: remainingDue,
+        end_odometer: endKm || null,
+        actual_km: actualKm,
+        notes: notes || booking.notes || null,
+        completed_at: new Date().toISOString()
+      });
+      console.log(`[TRIP COMPLETED - ONLINE DUE] Booking: ${booking.booking_code} | Remaining Due: ₹${remainingDue} | Actual KM: ${actualKm}`);
+      return res.json({
+        message: remainingDue <= 0 ? 'Trip completed (Full fare already paid online).' : 'Trip completed! Customer can now pay full fare online via Razorpay.',
+        booking: updated,
+        actual_km: actualKm,
+        payment: {
+          amount: alreadyPaid,
+          balance_due: remainingDue,
+          method: 'FULL_PAY',
+          status: remainingDue <= 0 ? 'PAID' : 'PENDING'
+        }
+      });
+    }
+
+    const collected = Number(amount_collected !== undefined ? amount_collected : (booking.quoted_amount || 0));
+    const payMode = ['CASH', 'UPI'].includes(rawPayMethod) ? rawPayMethod : 'CASH';
 
     // 1. Update Booking record in PostgreSQL
     const updated = await db.updateBooking(booking.id, {
@@ -1771,13 +1803,16 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
   else if (rawCoupon === 'SJT200' && baseTotalWithCarrier >= 2000) couponDiscount = 200;
 
   const quoted_amount = Math.max(150, baseTotalWithCarrier - couponDiscount);
-  const paymentModeRaw = String(req.body.payment_mode || req.body.paymentMode || req.body.payment_method || req.body.paymentMethod || 'PART_PAY').toUpperCase();
+  const isLocalOrCityTrip = ['POINT_TO_POINT', 'LOCAL'].includes(supportedTripType);
+  const paymentModeRaw = isLocalOrCityTrip
+    ? 'FULL_PAY'
+    : String(req.body.payment_mode || req.body.paymentMode || req.body.payment_method || req.body.paymentMethod || 'PART_PAY').toUpperCase();
   const isFullPay = paymentModeRaw === 'FULL_PAY';
-  const isPartPay = paymentModeRaw === 'PART_PAY' || paymentModeRaw === 'PART_PAY_25';
+  const isPartPay = !isLocalOrCityTrip && (paymentModeRaw === 'PART_PAY' || paymentModeRaw === 'PART_PAY_25');
   const deferPaymentUntilDriverAccept = Boolean(req.body.deferred_until_driver_accept || String(req.body.payment_status || '').toUpperCase() === 'AWAITING_DRIVER');
   const advance_paid = deferPaymentUntilDriverAccept ? 0 : (isFullPay ? quoted_amount : (isPartPay ? Math.round(quoted_amount * 0.25) : 0));
   const balance_amount = Math.max(0, quoted_amount - advance_paid);
-  const payment_method = isFullPay ? 'FULL_PAY' : (isPartPay ? 'PART_PAY' : 'PAY_DIRECTLY_TO_DRIVER');
+  const payment_method = isLocalOrCityTrip ? 'FULL_PAY' : (isFullPay ? 'FULL_PAY' : (isPartPay ? 'PART_PAY' : 'PAY_DIRECTLY_TO_DRIVER'));
   const payment_status = deferPaymentUntilDriverAccept ? 'AWAITING_DRIVER' : (isFullPay ? 'PAID' : (isPartPay ? 'PARTIAL' : 'PENDING'));
 
   const metaParts = [];
@@ -2560,8 +2595,9 @@ app.post('/api/verify-payment', rateLimit({ windowMs: 15 * 60 * 1000, max: 60 })
         b => String(b.booking_code || '').toUpperCase() === targetKey.toUpperCase() || String(b.id) === targetKey
       );
       if (found) {
+        const isLocalOrCity = ['POINT_TO_POINT', 'LOCAL'].includes(String(found.trip_type || '').toUpperCase());
         const quoted = Number(found.quoted_amount || 0);
-        const mode = String(body.payment_mode || found.payment_method || 'PART_PAY').toUpperCase();
+        const mode = isLocalOrCity ? 'FULL_PAY' : String(body.payment_mode || found.payment_method || 'PART_PAY').toUpperCase();
         const isFull = mode === 'FULL_PAY';
         const paidNow = Number(body.amount_rupees) > 0
           ? Number(body.amount_rupees)
@@ -2574,7 +2610,7 @@ app.post('/api/verify-payment', rateLimit({ windowMs: 15 * 60 * 1000, max: 60 })
         updatedBooking = await db.updateBooking(found.id, {
           advance_paid: newAdvance,
           balance_amount: newBalance,
-          payment_method: isFull || newBalance <= 0 ? 'FULL_PAY' : 'PART_PAY',
+          payment_method: isLocalOrCity || isFull || newBalance <= 0 ? 'FULL_PAY' : 'PART_PAY',
           payment_status: newPayStatus,
           notes: existingNotes.includes(razorpay_payment_id) ? existingNotes : `${existingNotes ? existingNotes + ' | ' : ''}${payNote}`.slice(0, 1000)
         });
@@ -2608,9 +2644,13 @@ function buildBookingPaymentEmailHtml({ booking, payUrl, payableAmount, paymentM
   const driverText = booking.assigned_driver_name
     ? `${esc(booking.assigned_driver_name)} (${esc(booking.vehicle_reg || 'Cab Assigned')})`
     : 'Awaiting Captain Acceptance';
+  const isLocalOrCity = ['POINT_TO_POINT', 'LOCAL'].includes(String(booking.trip_type || '').toUpperCase());
   const headline = trigger === 'DRIVER_ACCEPTED'
-    ? 'Your SJT Captain Has Accepted — Complete Payment to Confirm Dispatch'
+    ? (isLocalOrCity ? 'Your SJT Captain Has Accepted — Pay Full Fare Online After Ride Completion' : 'Your SJT Captain Has Accepted — Complete Payment to Confirm Dispatch')
     : 'Complete Your Pending SJT Travels Cab Booking Payment';
+  const modeHelpCopy = isLocalOrCity
+    ? 'Full Pay (100%) — Pay securely via <strong>UPI, Card, or NetBanking</strong> once your ride ends.'
+    : 'Pay via <strong>UPI, Card, or NetBanking</strong> (Part Pay 25% or Full Pay 100%).';
 
   return `<!doctype html>
 <html>
@@ -2629,7 +2669,7 @@ function buildBookingPaymentEmailHtml({ booking, payUrl, payableAmount, paymentM
           <td style="padding:24px 28px;">
             <p style="margin:0 0 14px;font-size:14px;line-height:1.5;">Hello <strong>${name}</strong>,</p>
             <p style="margin:0 0 18px;font-size:13px;color:#475569;line-height:1.6;">
-              Your cab reservation details are saved with SJT Travels. Use the secure Razorpay payment button below anytime to pay via <strong>UPI, Card, or NetBanking</strong> (Part Pay 25% or Full Pay 100%).
+              Your cab reservation details are saved with SJT Travels. Use the secure Razorpay payment button below anytime — ${modeHelpCopy}
             </p>
             <table width="100%" cellpadding="8" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;font-size:13px;margin-bottom:20px;">
               <tr><td style="color:#64748B;width:36%;">Route</td><td><strong>${pickup} → ${destination}</strong></td></tr>
@@ -2669,10 +2709,11 @@ app.post('/api/bookings/send-payment-email', rateLimit({ windowMs: 15 * 60 * 100
       return res.status(404).json({ error: 'Booking not found.' });
     }
 
+    const isLocalOrCity = ['POINT_TO_POINT', 'LOCAL'].includes(String(booking.trip_type || '').toUpperCase());
     const toEmail = String(body.customer_email || booking.customer_email || '').trim();
     const originUrl = String(body.origin_url || 'https://www.sjttravels.com').replace(/\/$/, '');
     const payUrl = `${originUrl}/?pay_booking=${encodeURIComponent(booking.booking_code || bookingCode)}`;
-    const mode = String(body.payment_mode || booking.payment_method || 'PART_PAY').toUpperCase();
+    const mode = isLocalOrCity ? 'FULL_PAY' : String(body.payment_mode || booking.payment_method || 'PART_PAY').toUpperCase();
     const quoted = Number(booking.quoted_amount || 0);
     const remaining = Math.max(0, quoted - Number(booking.advance_paid || 0));
     const payableAmount = mode === 'FULL_PAY' ? remaining : Math.min(remaining || quoted, Math.round(quoted * 0.25));
