@@ -1646,6 +1646,7 @@ app.post('/api/bookings/:id/complete-trip', async (req, res) => {
 });
 
 app.get('/api/bookings', async (req, res) => {
+  res.set('Cache-Control', 'no-store, max-age=0');
   try {
     const user = await getUserFromBearer(req);
     const allBookings = await db.getBookings();
@@ -1813,7 +1814,7 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
   const advance_paid = deferPaymentUntilDriverAccept ? 0 : (isFullPay ? quoted_amount : (isPartPay ? Math.round(quoted_amount * 0.25) : 0));
   const balance_amount = Math.max(0, quoted_amount - advance_paid);
   const payment_method = isLocalOrCityTrip ? 'FULL_PAY' : (isFullPay ? 'FULL_PAY' : (isPartPay ? 'PART_PAY' : 'PAY_DIRECTLY_TO_DRIVER'));
-  const payment_status = deferPaymentUntilDriverAccept ? 'AWAITING_DRIVER' : (isFullPay ? 'PAID' : (isPartPay ? 'PARTIAL' : 'PENDING'));
+  const payment_status = deferPaymentUntilDriverAccept ? 'PENDING' : (isFullPay ? 'PAID' : (isPartPay ? 'PARTIAL' : 'PENDING'));
 
   const metaParts = [];
   if (quote.toll_charges) metaParts.push(`Toll & State Tax Incl: ₹${quote.toll_charges}`);
