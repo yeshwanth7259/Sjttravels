@@ -106,6 +106,38 @@ const KNOWN_COORDINATES = {
   'electronic city': { lat: 12.8399, lng: 77.6770 },
   'bannerghatta': { lat: 12.8009, lng: 77.5777 },
   'bannerghatta road': { lat: 12.8900, lng: 77.5950 },
+  'gottigere': { lat: 12.8559, lng: 77.5886 },
+  'hulimavu': { lat: 12.8772, lng: 77.6004 },
+  'arekere': { lat: 12.8856, lng: 77.5970 },
+  'bilekahalli': { lat: 12.8992, lng: 77.6095 },
+  'begur': { lat: 12.8758, lng: 77.6305 },
+  'konanakunte': { lat: 12.8832, lng: 77.5675 },
+  'yelachenahalli': { lat: 12.8959, lng: 77.5701 },
+  'bommanahalli': { lat: 12.9030, lng: 77.6247 },
+  'bommasandra': { lat: 12.8167, lng: 77.6845 },
+  'mahadevapura': { lat: 12.9879, lng: 77.6897 },
+  'hoodi': { lat: 12.9922, lng: 77.7159 },
+  'brookefield': { lat: 12.9652, lng: 77.7176 },
+  'kundalahalli': { lat: 12.9628, lng: 77.7151 },
+  'hennur': { lat: 13.0389, lng: 77.6425 },
+  'kothanur': { lat: 13.0616, lng: 77.6496 },
+  'thanisandra': { lat: 13.0558, lng: 77.6335 },
+  'jakkur': { lat: 13.0764, lng: 77.6063 },
+  'banaswadi': { lat: 13.0104, lng: 77.6482 },
+  'horamavu': { lat: 13.0273, lng: 77.6619 },
+  'ramamurthy nagar': { lat: 13.0163, lng: 77.6785 },
+  'ulsoor': { lat: 12.9817, lng: 77.6286 },
+  'madiwala': { lat: 12.9226, lng: 77.6174 },
+  '560083': { lat: 12.8559, lng: 77.5886 },
+  '560061': { lat: 12.9056, lng: 77.5458 },
+  '560076': { lat: 12.8856, lng: 77.5970 },
+  '560078': { lat: 12.8980, lng: 77.5840 },
+  '560100': { lat: 12.8399, lng: 77.6770 },
+  '560066': { lat: 12.9698, lng: 77.7499 },
+  '560037': { lat: 12.9591, lng: 77.6974 },
+  '560034': { lat: 12.9352, lng: 77.6245 },
+  '560038': { lat: 12.9784, lng: 77.6408 },
+  '560023': { lat: 12.9767, lng: 77.5713 },
   'domlur': { lat: 12.9609, lng: 77.6387 },
   'hal': { lat: 12.9553, lng: 77.6644 },
   'cv raman nagar': { lat: 12.9855, lng: 77.6639 },
@@ -152,6 +184,15 @@ const HIGHWAY_DISTANCES = {
   'kengeri_electronic city': 24,
   'kengeri_indiranagar': 21,
   'kengeri_yelahanka': 31,
+  'gottigere_majestic': 19,
+  'gottigere_ksr bengaluru': 19,
+  'gottigere_indiranagar': 18,
+  'gottigere_whitefield': 27,
+  'gottigere_electronic city': 15,
+  'gottigere_koramangala': 12,
+  'gottigere_kempegowda airport': 49,
+  'gottigere_airport': 49,
+  'hulimavu_majestic': 16,
   'jp nagar_yelahanka': 27,
   'jayanagar_yelahanka': 24,
   'majestic_yelahanka': 16,
@@ -658,7 +699,7 @@ function enrichMarketTaxes(baseFare, config, tripType, distanceKm, days = 1) {
   } else if (tripType === 'AIRPORT') {
     tollCharges = config.vehicleClass === 'SEDAN' ? 120 : config.vehicleClass === 'MPV' ? 125 : 135;
   } else if (tripType === 'LOCAL') {
-    tollCharges = config.vehicleClass === 'SEDAN' ? 60 : config.vehicleClass === 'MPV' ? 75 : 90;
+    tollCharges = 0;
   } else if (tripType === 'POINT_TO_POINT' && distanceKm > 45) {
     tollCharges = Math.max(150, Math.round(distanceKm * 2.5));
   }
@@ -683,39 +724,43 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
   const config = getVehicleRateConfig(vehicle);
   const normalizedType = normalizeTripType(tripType);
 
-  // 0. POINT_TO_POINT (City Ride Cab - Point to Point Per KM Drop)
+  // 0. POINT_TO_POINT (City Ride Cab - Realistic Commercial Per KM Drop)
   if (normalizedType === 'POINT_TO_POINT') {
-    let perKmRate = 12;
-    let minFare = 150;
+    let perKmRate = 22;
+    let minFare = 399;
+    const includedCityKm = 6;
     if (config.vehicleClass === 'SEDAN') {
-      perKmRate = 12;
-      minFare = 150;
-    } else if (config.vehicleClass === 'MPV') {
-      perKmRate = 15;
-      minFare = 220;
-    } else if (config.vehicleClass === 'INNOVA') {
-      perKmRate = 18;
-      minFare = 280;
-    } else if (config.vehicleClass === 'HYCROSS') {
       perKmRate = 22;
-      minFare = 350;
-    } else if (config.vehicleClass === 'TEMPO_12') {
-      perKmRate = 24;
-      minFare = 450;
-    } else if (config.vehicleClass === 'TEMPO_17') {
+      minFare = 399;
+    } else if (config.vehicleClass === 'MPV') {
       perKmRate = 28;
-      minFare = 550;
-    } else if (config.vehicleClass === 'MINI_BUS') {
+      minFare = 549;
+    } else if (config.vehicleClass === 'INNOVA') {
       perKmRate = 34;
-      minFare = 800;
+      minFare = 749;
+    } else if (config.vehicleClass === 'HYCROSS') {
+      perKmRate = 38;
+      minFare = 899;
+    } else if (config.vehicleClass === 'TEMPO_12') {
+      perKmRate = 45;
+      minFare = 1499;
+    } else if (config.vehicleClass === 'TEMPO_17') {
+      perKmRate = 52;
+      minFare = 1899;
+    } else if (config.vehicleClass === 'MINI_BUS') {
+      perKmRate = 65;
+      minFare = 2999;
     } else if (config.vehicleClass === 'BUS') {
-      perKmRate = 42;
-      minFare = 1200;
+      perKmRate = 85;
+      minFare = 4499;
     }
 
     const isOutstationDrop = distanceKm > 45;
     const billableKm = Math.max(1, Math.round(distanceKm));
-    const runningFare = Math.max(minFare, Math.round(billableKm * perKmRate));
+    const extraCityKm = Math.max(0, billableKm - includedCityKm);
+    const runningFare = isOutstationDrop
+      ? Math.round(billableKm * (config.vehicleClass === 'SEDAN' ? 14 : config.vehicleClass === 'MPV' ? 17 : 22))
+      : minFare + Math.round(extraCityKm * perKmRate);
     const driverAllowance = isOutstationDrop ? config.driverBata : 0;
     const baseFare = runningFare + driverAllowance;
     const tax = enrichMarketTaxes(baseFare, config, 'POINT_TO_POINT', billableKm, 1);
@@ -737,24 +782,35 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
       fare: tax.total_inclusive_fare,
       rate_note: isOutstationDrop
         ? `Intercity Drop: ${billableKm} km • Driver bata + Toll & 5% GST included`
-        : `City Drop: ${billableKm} km @ ₹${perKmRate}/km + 5% GST`
+        : `City Drop: Base ₹${minFare} (up to ${includedCityKm} km) + ₹${perKmRate}/km + 5% GST`
     };
   }
 
-  // 1. LOCAL (8 hr / 80 km package)
+  // 1. LOCAL (Savaari-Matched 2hr/20km .. 12hr/120km Packages)
   if (normalizedType === 'LOCAL') {
-    const includedKm = 80;
-    const extraKm = Math.max(0, distanceKm - includedKm);
-    const extraKmCharge = Math.round(extraKm * config.localExtraKm);
-    const baseFare = config.localPackage + extraKmCharge;
+    const pkgHours = [2, 4, 6, 8, 10, 12].includes(Number(options.packageHours || options.package_hours))
+      ? Number(options.packageHours || options.package_hours)
+      : 8;
+    const includedKm = pkgHours * 10;
+    const SAVAARI_LOCAL_BY_CLASS = {
+      SEDAN:    { 2: 1073, 4: 1369, 6: 1950, 8: 2464, 10: 2680, 12: 2887 },
+      MPV:      { 2: 1169, 4: 2118, 6: 2650, 8: 3149, 10: 3310, 12: 3455 },
+      INNOVA:   { 2: 1790, 4: 2690, 6: 3390, 8: 3970, 10: 4250, 12: 4524 },
+      HYCROSS:  { 2: 2290, 4: 3390, 6: 4250, 8: 5013, 10: 5350, 12: 5650 },
+      TEMPO_12: { 2: 2690, 4: 3690, 6: 4490, 8: 5314, 10: 6450, 12: 7524 },
+      TEMPO_17: { 2: 2990, 4: 4090, 6: 4990, 8: 5845, 10: 6950, 12: 8005 },
+      MINI_BUS: { 2: 4490, 4: 5990, 6: 7390, 8: 8646, 10: 10650, 12: 12706 },
+      BUS:      { 2: 6500, 4: 8400, 6: 10200, 8: 11800, 10: 14200, 12: 16500 }
+    };
+    const clsTariff = SAVAARI_LOCAL_BY_CLASS[config.vehicleClass] || SAVAARI_LOCAL_BY_CLASS.SEDAN;
+    const baseFare = clsTariff[pkgHours] || config.localPackage;
     const tax = enrichMarketTaxes(baseFare, config, 'LOCAL', includedKm, 1);
-    const sedanPointToPoint = Math.max(150, Math.round(distanceKm * 12));
 
     return {
       trip_type: 'LOCAL',
       car_label: config.carLabel || vehicle.name,
-      distance_km: distanceKm,
-      billable_km: Math.max(includedKm, Math.round(distanceKm)),
+      distance_km: includedKm,
+      billable_km: includedKm,
       estimated_days: 1,
       base_fare: baseFare,
       running_fare: baseFare,
@@ -762,13 +818,13 @@ function priceRoute(vehicle, tripType, distanceKm, durationSeconds, options = {}
       driver_allowance: 0,
       extra_km_rate: config.localExtraKm,
       extra_hour_rate: config.localExtraHr,
-      package_hours: 8,
-      package_km: 80,
-      tolls_and_parking: `Toll, parking allowance & 5% GST included (+₹${tax.charges_and_taxes})`,
+      package_hours: pkgHours,
+      package_km: includedKm,
+      tolls_and_parking: `Charges and Taxes (+₹${tax.charges_and_taxes})`,
       ...tax,
       fare: tax.total_inclusive_fare,
-      city_drop_fare: sedanPointToPoint,
-      rate_note: `8 hr / 80 km included • Post limit: ₹${config.localExtraKm}/km & ₹${config.localExtraHr}/hr`
+      city_drop_fare: baseFare,
+      rate_note: `${pkgHours} hrs | ${includedKm} km included • Post limit: ₹${config.localExtraKm}/km & ₹${config.localExtraHr}/hr`
     };
   }
 

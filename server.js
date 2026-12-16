@@ -786,20 +786,31 @@ app.get('/api/vehicles', async (req, res) => {
 const handleFareQuote = async (req, res) => {
   try {
     const pickup = String(req.body?.pickup || req.query?.pickup || '').trim().slice(0, 250);
-    const destination = String(req.body?.destination || req.query?.destination || '').trim().slice(0, 250);
+    const rawDest = String(req.body?.destination || req.query?.destination || '').trim().slice(0, 250);
     const tripType = farePricing.normalizeTripType(req.body?.trip_type || req.body?.tripType || req.query?.trip_type || req.query?.tripType);
     const passengers = Number(req.body?.passengers || req.query?.passengers || 4);
     const journeyDate = req.body?.journey_date || req.body?.journeyDate || req.query?.journey_date || req.query?.journeyDate;
     const returnDate = req.body?.return_date || req.body?.returnDate || req.query?.return_date || req.query?.returnDate;
+    const rawPkgHours = Number(req.body?.package_hours ?? req.body?.packageHours ?? req.query?.package_hours ?? req.query?.packageHours ?? 0);
+    const packageHours = [2, 4, 6, 8, 10, 12].includes(rawPkgHours) ? rawPkgHours : (tripType === 'LOCAL' ? 8 : 0);
+    const rawPkgKm = Number(req.body?.package_km ?? req.body?.packageKm ?? req.query?.package_km ?? req.query?.packageKm ?? 0);
+    const packageKm = rawPkgKm > 0 ? rawPkgKm : (packageHours ? packageHours * 10 : 0);
+    const destination = tripType === 'LOCAL'
+      ? (rawDest || `Local Rental (${packageHours} hrs | ${packageKm} km)`)
+      : rawDest;
 
-    if (!pickup || !destination || pickup.toLowerCase() === destination.toLowerCase()) {
+    if (!pickup || (tripType !== 'LOCAL' && (!destination || pickup.toLowerCase() === destination.toLowerCase()))) {
       return res.status(400).json({ error: 'Enter two different pickup and destination locations.' });
     }
     if (!Number.isInteger(passengers) || passengers < 1 || passengers > 55) {
       return res.status(400).json({ error: 'Passenger count must be between 1 and 55.' });
     }
 
+    const requestedDistKm = Number(req.body?.distance_km ?? req.body?.distanceKm ?? req.query?.distance_km ?? req.query?.distanceKm ?? 0);
     const route = await farePricing.getDistanceAndDuration(pickup, destination, tripType);
+    if (tripType !== 'LOCAL' && requestedDistKm > 0 && requestedDistKm < 2500) {
+      route.distanceKm = Math.round(requestedDistKm * 10) / 10;
+    }
     const allVehicles = await db.getVehicles();
 
     // Match all available vehicles that can carry at least the requested passenger count
@@ -818,7 +829,9 @@ const handleFareQuote = async (req, res) => {
       reg_number: vehicle.reg_number,
       ...farePricing.priceRoute(vehicle, tripType, route.distanceKm, route.durationSeconds, {
         journeyDate,
-        returnDate
+        returnDate,
+        packageHours,
+        packageKm
       })
     }));
 
@@ -1755,7 +1768,18 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
   const vehicle_id = String(req.body.vehicle_id || req.body.vehicleId || '');
   const passengers = Number(req.body.passengers || 1);
 
-  if (!customer_name || !/^\+?[0-9()\s-]{8,20}$/.test(customer_phone) || !pickup || !destination) {
+  const rawPkgHoursBooking = Number(req.body.package_hours ?? req.body.packageHours ?? 0);
+  const destHoursMatch = String(destination || '').match(/(\d+)\s*hrs?/i);
+  const parsedDestHours = destHoursMatch ? Number(destHoursMatch[1]) : 0;
+  const effectivePkgCandidate = rawPkgHoursBooking || parsedDestHours;
+  const packageHoursBooking = [2, 4, 6, 8, 10, 12].includes(effectivePkgCandidate)
+    ? effectivePkgCandidate
+    : (supportedTripType === 'LOCAL' ? 8 : 0);
+  const resolvedDestination = supportedTripType === 'LOCAL'
+    ? (destination || `Local Rental (${packageHoursBooking} hrs | ${packageHoursBooking * 10} km)`)
+    : destination;
+
+  if (!customer_name || !/^\+?[0-9()\s-]{8,20}$/.test(customer_phone) || !pickup || !resolvedDestination) {
     return res.status(400).json({ error: 'Enter a name, valid phone number, pickup and destination.' });
   }
   if (customer_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer_email)) {
@@ -1785,9 +1809,11 @@ app.post('/api/bookings', rateLimit({ windowMs: 60 * 1000, max: 30 }), async (re
 
   let quote;
   try {
-    quote = await farePricing.quoteVehicle(vehicle, supportedTripType, pickup, destination, {
+    quote = await farePricing.quoteVehicle(vehicle, supportedTripType, pickup, resolvedDestination, {
       journeyDate: journey_date,
-      returnDate: return_date
+      returnDate: return_date,
+      packageHours: packageHoursBooking,
+      packageKm: packageHoursBooking ? packageHoursBooking * 10 : undefined
     });
   } catch (error) {
     return res.status(400).json({ error: error.message || 'Could not calculate a fare.' });
