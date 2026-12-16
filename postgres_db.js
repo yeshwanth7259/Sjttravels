@@ -1714,10 +1714,10 @@ module.exports = {
     const cleanKycId = String(kyc_id || '').trim();
     const cleanDriverId = String(driver_id || '').trim();
     const paidAt = new Date().toISOString();
-    const normalizedMode = String(duty_mode || '').toUpperCase() === 'REGULAR' || String(duty_mode || '').toUpperCase() === 'DAILY_TRIPS'
+    const normalizedMode = ['REGULAR', 'DAILY_TRIPS', 'OUTSTATION'].includes(String(duty_mode || '').toUpperCase())
       ? 'REGULAR'
       : 'COMPANY_DUTY';
-    const feeAmount = Number(amount_rupees) > 0 ? Number(amount_rupees) : (normalizedMode === 'REGULAR' ? 499 : 199);
+    const feeAmount = Number(amount_rupees) > 0 ? Number(amount_rupees) : (normalizedMode === 'REGULAR' ? 499 : 0);
 
     const buildFeeFields = (oldVd = {}) => ({
       ...oldVd,
